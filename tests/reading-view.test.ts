@@ -83,6 +83,20 @@ describe("transformCheckboxAtLine", () => {
   it("returns the content unchanged when the transform keeps the same character", () => {
     expect(transformCheckboxAtLine("- [x] a", 0, "x", toX)).toBe("- [x] a");
   });
+
+  // Notepad and PowerShell 5 save UTF-8 with a byte order mark (U+FEFF) at the
+  // start. vault.process() gives us the file with the mark, but the text reading
+  // view rendered from has it stripped.
+  it("edits a file that starts with a byte order mark, keeps the mark, and accepts rendered text without it", () => {
+    const content = "﻿# BOM\n- [ ] alpha\n- [ ] bravo\n";
+    const rendered = "# BOM\n- [ ] alpha\n- [ ] bravo\n";
+    expect(transformCheckboxAtLine(content, 2, " ", toX, rendered)).toBe("﻿# BOM\n- [ ] alpha\n- [x] bravo\n");
+  });
+
+  it("edits a task on the first line of a file with a byte order mark", () => {
+    const content = "﻿- [ ] a\n- [ ] b";
+    expect(transformCheckboxAtLine(content, 0, " ", toX, "- [ ] a\n- [ ] b")).toBe("﻿- [x] a\n- [ ] b");
+  });
 });
 
 describe("isCodeFenceLine", () => {
