@@ -195,6 +195,17 @@ function transformCharAt(
 }
 
 /**
+ * Drops one byte order mark (U+FEFF) from the start of `text`. Notepad and
+ * PowerShell 5 save UTF-8 files with one. `vault.process()` gives us the file
+ * with the mark, but the text reading view rendered from has it stripped, so we
+ * compare without it. The mark adds no line, so line numbers stay the same, and
+ * we keep it in the file we write back.
+ */
+function withoutBom(text: string): string {
+  return text.startsWith("﻿") ? text.slice(1) : text;
+}
+
+/**
  * Applies `transform` to the checkbox on line `lineIdx` (0-based) of `content`,
  * but only after checking that this really is the line that was clicked: it must
  * be a checkbox with the status reading view showed (`expectedChar`), and when
@@ -203,6 +214,8 @@ function transformCharAt(
  * renders an excerpt and counts lines from it, and a note often has the same
  * task under several headings, so the line can match while being the wrong one.
  * The whole-text check also catches a render that is older than the file.
+ * A byte order mark at the start of the file is ignored in that check: see
+ * `withoutBom`.
  *
  * @returns The updated file text, or `null` when a check fails, so the caller
  *   leaves the file alone instead of editing a line it is not sure about.
@@ -216,7 +229,9 @@ export function transformCheckboxAtLine(
 ): string | null {
   const { lines, endings } = splitLines(content);
   if (lineIdx < 0 || lineIdx >= lines.length) return null;
-  if (renderedText !== null && splitLines(renderedText).lines.join("\n") !== lines.join("\n")) return null;
+  if (renderedText !== null && withoutBom(splitLines(renderedText).lines.join("\n")) !== withoutBom(lines.join("\n"))) {
+    return null;
+  }
   const pos = checkboxCharPosIfStatus(lines[lineIdx], expectedChar);
   if (pos === null) return null;
   return transformCharAt(lines, endings, lineIdx, pos, transform);
