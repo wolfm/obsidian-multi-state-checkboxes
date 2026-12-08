@@ -151,8 +151,9 @@ function checkboxCharPosIfStatus(line: string, expectedChar: string | null): num
 
 /**
  * Replaces the status character at `lines[lineIdx][pos]` with `transform` of it
- * and joins the file back. Every other line and every line ending stays exactly
- * as it was, so a file that mixes endings only changes by this one character.
+ * (through `setLineCheckboxStatus`, which keeps any `>` prefix) and joins the
+ * file back. Every other line and every line ending stays exactly as it was, so
+ * a file that mixes endings only changes by this one character.
  */
 function transformCharAt(
   lines: string[],
@@ -162,8 +163,7 @@ function transformCharAt(
   transform: (cur: string) => string,
 ): string {
   const line = lines[lineIdx];
-  const newChar = transform(line[pos]);
-  lines[lineIdx] = line.slice(0, pos) + newChar + line.slice(pos + 1);
+  lines[lineIdx] = setLineCheckboxStatus(line, transform(line[pos])) ?? line;
   return joinLines(lines, endings);
 }
 
