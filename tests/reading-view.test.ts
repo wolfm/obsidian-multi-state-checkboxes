@@ -257,3 +257,31 @@ describe("applyReadingViewClick", () => {
     expect(applyReadingViewClick(content, { ...click, line: 1, fallbackIndex: 0 }, toX)).toBe(content);
   });
 });
+
+describe("applyReadingViewClick without a section mapping", () => {
+  // Without a section mapping we have no exact line. We used to count rendered
+  // checkboxes then, but the count kept getting fences, comments and indented
+  // code wrong, and a wrong count edits the wrong task. Now such a click changes
+  // nothing. fallbackIndex is the DOM index the clicked checkbox had.
+  const noMapping = { line: null, renderedText: null, expectedChar: " " };
+
+  it("changes nothing for a task after a fence on a list item that holds a quoted task", () => {
+    const content = "- ```\n  > - [ ] fake\n  ```\n- [ ] real";
+    expect(applyReadingViewClick(content, { ...noMapping, fallbackIndex: 0 }, toX)).toBe(content);
+  });
+
+  it("changes nothing when HTML comments hold backticks that look like fences", () => {
+    const content = "<!--\n```\n-->\n- [ ] A\n<!--\n```\n-->\n- [ ] B";
+    expect(applyReadingViewClick(content, { ...noMapping, fallbackIndex: 0 }, toX)).toBe(content);
+  });
+
+  it("changes nothing for a task after an indented code block that holds a quoted task", () => {
+    const content = "    > - [ ] fake\n\n- [ ] real";
+    expect(applyReadingViewClick(content, { ...noMapping, fallbackIndex: 0 }, toX)).toBe(content);
+  });
+
+  it("changes nothing in a plain list either", () => {
+    const content = "- [ ] a\n- [ ] b\n";
+    expect(applyReadingViewClick(content, { ...noMapping, fallbackIndex: 1 }, toX)).toBe(content);
+  });
+});
