@@ -87,6 +87,51 @@ export function getLineCheckboxStatusCharPos(line: string): number | null {
 }
 
 /**
+ * Applies `transform` to the status character of the `checkboxIdx`-th checkbox
+ * (0-indexed, in source order) in `content`. Works for both LF and CRLF files
+ * and keeps the line endings as they were. Returns `content` unchanged if there
+ * is no such checkbox or the transform returns the same character.
+ *
+ * @param content - The full file text.
+ * @param checkboxIdx - Index of the target checkbox among all checkbox lines.
+ * @param transform - Maps the current status character to the new one.
+ * @returns The updated file text.
+ */
+export function transformNthCheckboxInContent(
+  content: string,
+  checkboxIdx: number,
+  transform: (cur: string) => string,
+): string {
+  const lines = content.split("\n");
+  let count = 0;
+  for (let i = 0; i < lines.length; i++) {
+    // Files saved on Windows (or by some scripts) use CRLF, so splitting on "\n"
+    // leaves a "\r" at the end of every line. The checkbox regex ends in `.*$`,
+    // and `.` doesn't match "\r", so those lines never matched and a click in
+    // reading view silently did nothing. Match without the "\r", put it back after.
+    const hasCR = lines[i].endsWith("\r");
+    const line = hasCR ? lines[i].slice(0, -1) : lines[i];
+    const pos = getLineCheckboxStatusCharPos(line);
+    if (pos === null) continue;
+
+    if (count === checkboxIdx) {
+      const currentChar = line[pos];
+      const newChar = transform(currentChar);
+      if (newChar === currentChar) return content;
+
+      const newLine = setLineCheckboxStatus(line, newChar);
+      if (newLine === null) return content;
+
+      // Keep this line's own ending, so a file that mixes LF and CRLF stays as it was.
+      lines[i] = hasCR ? newLine + "\r" : newLine;
+      return lines.join("\n");
+    }
+    count++;
+  }
+  return content;
+}
+
+/**
  * Returns the next character in the cycle relative to `currentChar`.
  *
  * If the cycle is empty, returns `currentChar` unchanged. If `currentChar` is
@@ -443,29 +488,7 @@ export default class CheckboxStatesPlugin extends Plugin {
    * same character.
    */
   private async transformNthCheckbox(file: TFile, checkboxIdx: number, transform: (cur: string) => string) {
-    await this.app.vault.process(file, (content) => {
-      const lines = content.split("\n");
-      let count = 0;
-      for (let i = 0; i < lines.length; i++) {
-        const pos = getLineCheckboxStatusCharPos(lines[i]);
-        if (pos === null) continue;
-
-        // If this is the target checkbox index, update its status
-        if (count === checkboxIdx) {
-          const currentChar = lines[i][pos];
-          const newChar = transform(currentChar);
-          if (newChar === currentChar) return content;
-
-          const newLine = setLineCheckboxStatus(lines[i], newChar);
-          if (newLine === null) return content;
-
-          lines[i] = newLine;
-          return lines.join("\n");
-        }
-        count++;
-      }
-      return content;
-    });
+    await this.app.vault.process(file, (content) => transformNthCheckboxInContent(content, checkboxIdx, transform));
   }
 }
 
