@@ -619,6 +619,11 @@ export default class CheckboxStatesPlugin extends Plugin {
     let lineNumber: number;
     let expectedChar: string | null = null;
 
+    // An embedded note's tasks live in another file. Its widget can also sit
+    // inside a task line of this note (an inline embed), and then posAtDOM would
+    // give us that line, so we check for embeds before anything else.
+    if (checkbox.closest(".markdown-embed, .internal-embed")) return;
+
     if (checkbox.closest(".cm-line")) {
       // A task in a normal line: posAtDOM lands on that line.
       try {
@@ -631,8 +636,6 @@ export default class CheckboxStatesPlugin extends Plugin {
       // widget, so posAtDOM only tells us where the widget starts. Obsidian puts
       // the task's line relative to that start in data-line, and its status in
       // data-task, so we add the two up and check the status before editing.
-      // An embedded note is a widget too, but its tasks live in another file.
-      if (checkbox.closest(".markdown-embed, .internal-embed")) return;
       const block = widgetRootOf(checkbox, editorView.contentDOM);
       if (!block) return;
       let blockStartLine: number;
