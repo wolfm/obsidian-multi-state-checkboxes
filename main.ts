@@ -121,47 +121,20 @@ export function joinLines(lines: string[], endings: string[]): string {
   return out;
 }
 
-// Splits a line into its blockquote prefix ("> ", also nested and inside callouts),
-// the spaces after it, any list markers ("- ", "1. ", "- - ") and the rest.
-const BLOCK_PREFIX_REGEX = /^((?:[ \t]{0,3}>[ ]?)*)( *)((?:(?:[-*+]|\d{1,9}[.)]) +)*)(.*)$/;
-const FENCE_REGEX = /^(`{3,}|~{3,})(.*)$/;
-
-interface BlockLine {
-  /** Spaces before the text, after the blockquote prefix. */
-  indent: number;
-  /** Column where the list item content starts, or `null` when the line has no list marker. */
-  listContent: number | null;
-  /** The text after the prefix, the spaces and the list markers. */
-  body: string;
-}
-
-function parseBlockLine(line: string): BlockLine {
-  const m = line.match(BLOCK_PREFIX_REGEX) as RegExpMatchArray;
-  const indent = m[2].length;
-  return { indent, listContent: m[3] ? indent + m[3].length : null, body: m[4] };
-}
-
-/**
- * Returns the fence characters when `body` opens a fenced code block, or `null`.
- * A backtick fence can't have a backtick in its info string, so "```foo```" is
- * inline code in a paragraph, not a fence.
- */
-function fenceOpener(body: string): string | null {
-  const m = body.match(FENCE_REGEX);
-  if (!m) return null;
-  if (m[1][0] === "`" && m[2].includes("`")) return null;
-  return m[1];
-}
+// A fence (``` or ~~~) after any blockquote prefix ("> ", also nested) and at
+// most 3 spaces. 4 spaces would make it indented code, and a list marker in
+// front means it is a list line, so neither matches.
+const FENCE_LINE_REGEX = /^(?:[ \t]{0,3}>[ ]?)*[ ]{0,3}(?:`{3,}|~{3,})/;
 
 /**
  * Tells whether `line` is the opening line of a fenced code block at the top of
- * a block (also inside a blockquote). Obsidian never renders task checkboxes
- * from a fenced block itself, so a checkbox in a section that starts with a fence
- * was drawn by a code block processor of another plugin (Tasks, Dataview).
+ * a block (also inside a blockquote). We only call it on the first line of a
+ * rendered section or widget. Obsidian never renders task checkboxes from a
+ * fenced block itself, so a checkbox in a section that starts with a fence was
+ * drawn by a code block processor of another plugin (Tasks, Dataview).
  */
 export function isCodeFenceLine(line: string): boolean {
-  const l = parseBlockLine(line);
-  return l.listContent === null && l.indent <= 3 && fenceOpener(l.body) !== null;
+  return FENCE_LINE_REGEX.test(line);
 }
 
 /**
