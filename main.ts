@@ -4,6 +4,7 @@ import {
   ButtonComponent,
   DropdownComponent,
   Editor,
+  MarkdownPostProcessorContext,
   MarkdownView,
   Menu,
   Plugin,
@@ -49,7 +50,10 @@ const NEW_STATUS_SUGGESTIONS: Status[] = [
   { char: "<", name: "Scheduled" },
 ];
 
-export const CHECKBOX_LINE_REGEX = /^(\s*(?:[-*+]|\d+\.)\s+\[)(.)(\].*)$/;
+// The leading (?:\s*>)* lets tasks inside blockquotes and callouts match too,
+// e.g. "> - [ ] a" or ">> - [ ] a". It sits inside group 1, so group 2 is still
+// the status character and setLineCheckboxStatus keeps the prefix as it was.
+export const CHECKBOX_LINE_REGEX = /^((?:\s*>)*\s*(?:[-*+]|\d+\.)\s+\[)(.)(\].*)$/;
 
 /**
  * Gets the checkbox status character if the line contains a checkbox.
@@ -117,48 +121,199 @@ export function joinLines(lines: string[], endings: string[]): string {
   return out;
 }
 
+// An opening or closing code fence, also inside a blockquote or callout ("> ```").
+const FENCE_REGEX = /^(?:\s*>)*\s*(`{3,}|~{3,})(.*)$/;
+
+/**
+ * Returns the indexes of the lines that reading view shows as checkboxes, in
+ * source order. Checkbox-looking lines inside YAML frontmatter or a fenced code
+ * block are not rendered as checkboxes, so counting them would shift every
+ * checkbox after them onto the wrong line.
+ *
+ * @param lines - The file split into lines, without line endings.
+ * @returns The line indexes, in order.
+ */
+export function checkboxLinesShownInReadingView(lines: string[]): number[] {
+  const shown: number[] = [];
+  let i = 0;
+
+  // Frontmatter only exists when "---" is the very first line and it gets
+  // closed again. Otherwise Obsidian renders that "---" as a horizontal rule.
+  if (lines.length > 0 && lines[0].trimEnd() === "---") {
+    const close = lines.findIndex((l, idx) => idx > 0 && (l.trimEnd() === "---" || l.trimEnd() === "..."));
+    if (close !== -1) i = close + 1;
+  }
+
+  let fence: { char: string; length: number } | null = null;
+  for (; i < lines.length; i++) {
+    const fenceMatch = lines[i].match(FENCE_REGEX);
+    if (fence) {
+      // A fence only closes with the same character, at least as many of them,
+      // and nothing else on the line. "```" does not close a "````" block.
+      if (
+        fenceMatch &&
+        fenceMatch[1][0] === fence.char &&
+        fenceMatch[1].length >= fence.length &&
+        fenceMatch[2].trim() === ""
+      ) {
+        fence = null;
+      }
+      continue;
+    }
+    if (fenceMatch) {
+      fence = { char: fenceMatch[1][0], length: fenceMatch[1].length };
+      continue;
+    }
+    if (getLineCheckboxStatusCharPos(lines[i]) !== null) shown.push(i);
+  }
+  return shown;
+}
+
+/**
+ * Returns the position of the status character when `line` is a checkbox whose
+ * status is `expectedChar`, or `null` otherwise. With `expectedChar` null any
+ * checkbox line is accepted.
+ */
+function checkboxCharPosIfStatus(line: string, expectedChar: string | null): number | null {
+  const pos = getLineCheckboxStatusCharPos(line);
+  if (pos === null) return null;
+  if (expectedChar !== null && line[pos] !== expectedChar) return null;
+  return pos;
+}
+
+/**
+ * Replaces the status character at `lines[lineIdx][pos]` with `transform` of it
+ * and joins the file back. Every other line and every line ending stays exactly
+ * as it was, so a file that mixes endings only changes by this one character.
+ */
+function transformCharAt(
+  lines: string[],
+  endings: string[],
+  lineIdx: number,
+  pos: number,
+  transform: (cur: string) => string,
+): string {
+  const line = lines[lineIdx];
+  const newChar = transform(line[pos]);
+  lines[lineIdx] = line.slice(0, pos) + newChar + line.slice(pos + 1);
+  return joinLines(lines, endings);
+}
+
 /**
  * Applies `transform` to the status character of the `checkboxIdx`-th checkbox
- * (0-indexed, in source order) in `content`. Works with LF, CRLF and lone CR
- * line endings and keeps every line's ending as it was. Returns `content`
- * unchanged if there is no such checkbox or the transform returns the same character.
+ * that reading view shows (0-indexed, in source order) in `content`. Lines in
+ * frontmatter and fenced code are not counted, blockquote and callout tasks are.
+ * Works with LF, CRLF and lone CR line endings and keeps every line's ending.
+ *
+ * This is the fallback for when we can't map a click to an exact line. Counting
+ * is fragile, so when we know the rendered status we also check it: if the
+ * counted line holds a different status we leave the file alone.
  *
  * @param content - The full file text.
- * @param checkboxIdx - Index of the target checkbox among all checkbox lines.
+ * @param checkboxIdx - Index of the target checkbox among the rendered checkboxes.
  * @param transform - Maps the current status character to the new one.
- * @returns The updated file text.
+ * @param expectedChar - The status the clicked checkbox showed, or `null` if unknown.
+ * @returns The updated file text, or `content` unchanged if there is no such
+ *   checkbox, its status doesn't match, or the transform keeps the same character.
  */
 export function transformNthCheckboxInContent(
   content: string,
   checkboxIdx: number,
   transform: (cur: string) => string,
+  expectedChar: string | null = null,
 ): string {
   // Splitting on "\n" alone left a "\r" on every CRLF line and kept a lone-CR
   // file as one big line. The checkbox regex ends in `.*$` and `.` doesn't match
   // "\r", so nothing matched and a click in reading view silently did nothing.
   const { lines, endings } = splitLines(content);
-  let count = 0;
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    const pos = getLineCheckboxStatusCharPos(line);
-    if (pos === null) continue;
+  const lineIdx = checkboxLinesShownInReadingView(lines)[checkboxIdx];
+  if (lineIdx === undefined) return content;
+  const pos = checkboxCharPosIfStatus(lines[lineIdx], expectedChar);
+  if (pos === null) return content;
+  return transformCharAt(lines, endings, lineIdx, pos, transform);
+}
 
-    if (count === checkboxIdx) {
-      const currentChar = line[pos];
-      const newChar = transform(currentChar);
-      if (newChar === currentChar) return content;
+/**
+ * Applies `transform` to the checkbox on line `lineIdx` (0-based) of `content`,
+ * but only after checking that this really is the line that was clicked: it must
+ * be a checkbox with the status reading view showed (`expectedChar`), and when
+ * we have the text reading view rendered from, that text must have the very same
+ * line at that index. The second check catches a render that is older than the
+ * file, and heading embeds, where line numbers count from the excerpt.
+ *
+ * @returns The updated file text, or `null` when a check fails, so the caller
+ *   can fall back instead of editing a line it is not sure about.
+ */
+export function transformCheckboxAtLine(
+  content: string,
+  lineIdx: number,
+  expectedChar: string,
+  transform: (cur: string) => string,
+  renderedText: string | null = null,
+): string | null {
+  const { lines, endings } = splitLines(content);
+  if (lineIdx < 0 || lineIdx >= lines.length) return null;
+  if (renderedText !== null && splitLines(renderedText).lines[lineIdx] !== lines[lineIdx]) return null;
+  const pos = checkboxCharPosIfStatus(lines[lineIdx], expectedChar);
+  if (pos === null) return null;
+  return transformCharAt(lines, endings, lineIdx, pos, transform);
+}
 
-      const newLine = setLineCheckboxStatus(line, newChar);
-      if (newLine === null) return content;
+/**
+ * Reads the `data-task` attribute Obsidian puts on a rendered task `li`. A blank
+ * checkbox has an empty value, so we turn that back into a space.
+ *
+ * @returns The status character, or `null` if the attribute is missing or odd.
+ */
+export function taskCharFromDataTask(dataTask: string | null): string | null {
+  if (dataTask === null) return null;
+  if (dataTask === "") return " ";
+  return dataTask.length === 1 ? dataTask : null;
+}
 
-      // Every other line and every ending stays untouched, so a file that mixes
-      // endings comes back exactly as it was apart from this one character.
-      lines[i] = newLine;
-      return joinLines(lines, endings);
-    }
-    count++;
+/**
+ * Turns the `data-line` of a rendered checkbox into a 0-based source line.
+ * Obsidian writes `data-line` relative to the start of the rendered block (the
+ * section in reading view, the widget in live preview), so we add that start.
+ *
+ * @returns The source line, or `null` if `data-line` is missing or not a
+ *   non-negative whole number (checkboxes drawn by other plugins have none).
+ */
+export function sourceLineFromDataLine(blockStartLine: number, dataLine: string | null): number | null {
+  if (dataLine === null || !/^\d+$/.test(dataLine)) return null;
+  return blockStartLine + parseInt(dataLine, 10);
+}
+
+/** What we know about a checkbox clicked in reading view. */
+export interface ReadingViewClick {
+  /** Exact 0-based source line (section start + data-line), or `null` if unknown. */
+  line: number | null;
+  /** The text the section was rendered from, used to spot a stale render. */
+  renderedText: string | null;
+  /** The status the checkbox showed (from `data-task`), or `null` if unknown. */
+  expectedChar: string | null;
+  /** Index among the note's rendered checkboxes, or `null` when counting is not safe (embeds). */
+  fallbackIndex: number | null;
+}
+
+/**
+ * Works out the new file text for a checkbox clicked in reading view. The exact
+ * line wins when it passes the checks in `transformCheckboxAtLine`. If it doesn't,
+ * or we have no exact line, we count rendered checkboxes instead. If we can't
+ * count either we return `content` unchanged: doing nothing beats editing the
+ * wrong line.
+ */
+export function applyReadingViewClick(
+  content: string,
+  click: ReadingViewClick,
+  transform: (cur: string) => string,
+): string {
+  if (click.line !== null && click.expectedChar !== null) {
+    const exact = transformCheckboxAtLine(content, click.line, click.expectedChar, transform, click.renderedText);
+    if (exact !== null) return exact;
   }
-  return content;
+  if (click.fallbackIndex === null) return content;
+  return transformNthCheckboxInContent(content, click.fallbackIndex, transform, click.expectedChar);
 }
 
 /**
@@ -223,6 +378,12 @@ export default class CheckboxStatesPlugin extends Plugin {
   // have diverged from what the command palette currently reflects.
   private statusesAtLoad: Status[] = [];
 
+  // Post processor context of every section rendered in reading view, keyed by
+  // the section element. A click climbs from the checkbox to its section and uses
+  // this to find the source file and the section's start line. A WeakMap so
+  // sections Obsidian throws away don't stay in memory.
+  private sectionContexts = new WeakMap<HTMLElement, MarkdownPostProcessorContext>();
+
   async onload() {
     await this.loadSettings();
     this.statusesAtLoad = this.settings.statuses.map((s) => ({ ...s }));
@@ -269,6 +430,12 @@ export default class CheckboxStatesPlugin extends Plugin {
     // browser briefly flipping the checkbox visual before CodeMirror redraws.
     this.registerDomEvent(document, "mousedown", this.onCheckboxMousedown.bind(this), { capture: true });
     this.registerDomEvent(document, "click", this.onCheckboxClickSuppress.bind(this), { capture: true });
+
+    // Reading view only tells a post processor which file a section comes from
+    // and where it starts. We record that so a click maps to the exact line.
+    this.registerMarkdownPostProcessor((el, ctx) => {
+      this.sectionContexts.set(el, ctx);
+    });
 
     this.addSettingTab(new CheckboxStatesSettingTab(this.app, this));
   }
@@ -450,7 +617,8 @@ export default class CheckboxStatesPlugin extends Plugin {
    *
    * Live preview runs a CodeMirror editor, so we can map the DOM node directly
    * to a source position via `editorView.posAtDOM` and edit through the live
-   * editor — both unavailable in reading mode.
+   * editor — both unavailable in reading mode. Tasks inside a rendered callout
+   * are the exception: see the comment in the body.
    *
    * We dispatch the change directly through the CodeMirror `EditorView` rather
    * than via `editor.replaceRange`. Obsidian's wrapper sets `scrollIntoView` on
@@ -466,15 +634,42 @@ export default class CheckboxStatesPlugin extends Plugin {
   ) {
     // @ts-expect-error - cm (CodeMirror) is not in the public type definitions
     const editorView = view.editor.cm as EditorView;
-    let pos: number;
-    try {
-      pos = editorView.posAtDOM(checkbox);
-    } catch {
-      return;
+    const doc = editorView.state.doc;
+
+    // 1-based CodeMirror line of the task, and the status we expect to find there.
+    let lineNumber: number;
+    let expectedChar: string | null = null;
+
+    if (checkbox.closest(".cm-line")) {
+      // A task in a normal line: posAtDOM lands on that line.
+      try {
+        lineNumber = doc.lineAt(editorView.posAtDOM(checkbox)).number;
+      } catch {
+        return;
+      }
+    } else {
+      // A task in a rendered block, like a callout. The whole callout is one
+      // widget, so posAtDOM only tells us where the widget starts. Obsidian puts
+      // the task's line relative to that start in data-line, and its status in
+      // data-task, so we add the two up and check the status before editing.
+      // An embedded note is a widget too, but its tasks live in another file.
+      if (checkbox.closest(".markdown-embed, .internal-embed")) return;
+      const block = widgetRootOf(checkbox, editorView.contentDOM);
+      if (!block) return;
+      let blockStartLine: number;
+      try {
+        blockStartLine = doc.lineAt(editorView.posAtDOM(block, 0)).number - 1;
+      } catch {
+        return;
+      }
+      const line = sourceLineFromDataLine(blockStartLine, checkbox.getAttribute("data-line"));
+      expectedChar = taskCharFromDataTask(checkbox.closest("li.task-list-item")?.getAttribute("data-task") ?? null);
+      if (line === null || expectedChar === null || line >= doc.lines) return;
+      lineNumber = line + 1;
     }
 
-    const docLine = editorView.state.doc.lineAt(pos);
-    const charPos = getLineCheckboxStatusCharPos(docLine.text);
+    const docLine = doc.line(lineNumber);
+    const charPos = checkboxCharPosIfStatus(docLine.text, expectedChar);
     if (charPos === null) return;
 
     const currentChar = docLine.text[charPos];
@@ -490,36 +685,96 @@ export default class CheckboxStatesPlugin extends Plugin {
   /**
    * Applies `transform` to a checkbox clicked in reading mode.
    *
-   * Reading mode has no editor and no DOM-to-source mapping, so we count the
-   * clicked checkbox's position among all rendered checkboxes and rewrite the
-   * Nth checkbox in the source file directly via `vault.process`.
+   * Reading mode has no editor, so we rewrite the file directly via
+   * `vault.process`. To find the line we use what Obsidian itself uses for its
+   * own toggle: the section the checkbox was rendered in (start line and source
+   * file, from the post processor context) plus the checkbox's `data-line`. We
+   * used to count rendered checkboxes instead, which picked the wrong line as
+   * soon as something rendered differently from the source (callouts, code
+   * blocks, embeds, long notes that render lazily). Counting is now only the
+   * fallback, and never for a checkbox inside an embed.
    */
   private applyAtCheckboxInReadingMode(
     view: MarkdownView,
     checkbox: HTMLInputElement,
     transform: (cur: string) => string,
   ) {
-    const file = view.file;
+    const li = checkbox.closest("li.task-list-item");
+    const expectedChar = taskCharFromDataTask(li?.getAttribute("data-task") ?? null);
+    const dataLine = checkbox.getAttribute("data-line") ?? li?.getAttribute("data-line") ?? null;
+
+    let file: TFile | null = null;
+    let line: number | null = null;
+    let renderedText: string | null = null;
+
+    const section = this.sectionOf(checkbox);
+    // Section info can change after the render (text added above), so we ask for
+    // it at click time, as the Obsidian docs recommend, instead of storing a line.
+    const info = section ? section.ctx.getSectionInfo(section.el) : null;
+    if (section && info) {
+      const sourceFile = this.app.vault.getAbstractFileByPath(section.ctx.sourcePath);
+      if (sourceFile instanceof TFile) {
+        file = sourceFile;
+        line = sourceLineFromDataLine(info.lineStart, dataLine);
+        renderedText = info.text;
+      }
+    }
+
+    // Counting only makes sense for the note this view shows. A checkbox inside
+    // an embed belongs to another file (or to an excerpt of it), so if we could
+    // not map it exactly we do nothing rather than edit the host note.
+    let fallbackIndex: number | null = null;
+    const insideEmbed = checkbox.closest(".markdown-embed, .internal-embed") !== null;
+    if (!insideEmbed && view.file && (file === null || file === view.file)) {
+      file = view.file;
+      fallbackIndex = this.renderedCheckboxIndex(checkbox);
+    }
     if (!file) return;
 
-    const container = checkbox.closest(".markdown-preview-view, .markdown-reading-view");
-    if (!container) return;
-
-    const checkboxDOMNodes = Array.from(container.querySelectorAll<HTMLInputElement>("input.task-list-item-checkbox"));
-    const idx = checkboxDOMNodes.indexOf(checkbox);
-    if (idx === -1) return;
-
-    void this.transformNthCheckbox(file, idx, transform);
+    const click: ReadingViewClick = { line, renderedText, expectedChar, fallbackIndex };
+    void this.app.vault.process(file, (content) => applyReadingViewClick(content, click, transform));
   }
 
   /**
-   * Applies `transform` to the status character of the `checkboxIdx`-th checkbox
-   * (0-indexed, in source order) in `file`. No-op if the transform returns the
-   * same character.
+   * Finds the rendered section that holds `checkbox`, with the post processor
+   * context we recorded for it. We stop at the first preview container, like
+   * Obsidian does, so a checkbox inside an embed never resolves to the section
+   * of the host note around the embed.
    */
-  private async transformNthCheckbox(file: TFile, checkboxIdx: number, transform: (cur: string) => string) {
-    await this.app.vault.process(file, (content) => transformNthCheckboxInContent(content, checkboxIdx, transform));
+  private sectionOf(checkbox: HTMLElement): { el: HTMLElement; ctx: MarkdownPostProcessorContext } | null {
+    for (let el = checkbox.parentElement; el; el = el.parentElement) {
+      const ctx = this.sectionContexts.get(el);
+      if (ctx) return { el, ctx };
+      if (el.classList.contains("markdown-preview-view")) return null;
+    }
+    return null;
   }
+
+  /**
+   * Returns the index of `checkbox` among the checkboxes rendered for the note
+   * itself, leaving out the ones inside embeds (they are not in this file).
+   * Only used as a fallback; see `transformNthCheckboxInContent`.
+   */
+  private renderedCheckboxIndex(checkbox: HTMLInputElement): number | null {
+    const container = checkbox.closest(".markdown-preview-view, .markdown-reading-view");
+    if (!container) return null;
+    const own = Array.from(container.querySelectorAll<HTMLInputElement>("input.task-list-item-checkbox")).filter(
+      (el) => el.closest(".markdown-embed, .internal-embed") === null,
+    );
+    const idx = own.indexOf(checkbox);
+    return idx === -1 ? null : idx;
+  }
+}
+
+/**
+ * Climbs from `el` to the top element of the CodeMirror widget that holds it,
+ * the one sitting directly in the editor's content element. Returns `null` if
+ * `el` is not inside that content element.
+ */
+function widgetRootOf(el: HTMLElement, contentDOM: HTMLElement): HTMLElement | null {
+  let cur: HTMLElement | null = el;
+  while (cur && cur.parentElement !== contentDOM) cur = cur.parentElement;
+  return cur;
 }
 
 class CheckboxStatesSettingTab extends PluginSettingTab {
