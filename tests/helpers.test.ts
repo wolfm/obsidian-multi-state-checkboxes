@@ -53,6 +53,14 @@ describe("lineStatusChar", () => {
     ["list item without checkbox returns null", "- regular item", null],
     ["empty brackets without space returns null", "- [] task", null],
     ["empty line returns null", "", null],
+    ["blockquote task", "> - [ ] task", " "],
+    ["callout task", "> - [x] task", "x"],
+    ["nested blockquote written >>", ">> - [/] task", "/"],
+    ["nested blockquote written > >", "> > - [-] task", "-"],
+    ["blockquote with no space after >", ">- [x] task", "x"],
+    ["indented blockquote task", "  > 1. [x] task", "x"],
+    ["callout header returns null", "> [!note] title", null],
+    ["blockquote text returns null", "> just a quote", null],
   ])("%s", (_name, line, expected) => {
     expect(getLineCheckboxStatusChar(line)).toBe(expected);
   });
@@ -69,6 +77,8 @@ describe("statusCharPos", () => {
     ["tab indent", "\t- [ ] task", 4],
     ["plain line returns null", "no checkbox here", null],
     ["empty line returns null", "", null],
+    ["blockquote", "> - [ ] task", 5],
+    ["nested blockquote", "> > - [ ] task", 7],
   ])("%s", (_name, line, expected) => {
     expect(getLineCheckboxStatusCharPos(line)).toBe(expected);
   });
@@ -93,6 +103,8 @@ describe("setLineStatus", () => {
     ["preserve tab indent", "\t- [ ] task", "x", "\t- [x] task"],
     ["plain line returns null", "no checkbox", "x", null],
     ["empty line returns null", "", "x", null],
+    ["preserve blockquote prefix", "> - [ ] task", "x", "> - [x] task"],
+    ["preserve nested callout prefix", ">> - [x] task", "/", ">> - [/] task"],
   ])("%s", (_name, line, newChar, expected) => {
     expect(setLineCheckboxStatus(line, newChar)).toBe(expected);
   });
