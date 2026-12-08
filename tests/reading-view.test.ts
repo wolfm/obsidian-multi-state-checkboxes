@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   applyReadingViewClick,
   checkboxLinesShownInReadingView,
+  isCodeFenceLine,
   sourceLineFromDataLine,
   taskCharFromDataTask,
   transformCheckboxAtLine,
@@ -59,11 +60,20 @@ describe("transformCheckboxAtLine", () => {
     expect(transformCheckboxAtLine("- [ ] a", 4, " ", toX)).toBeNull();
   });
 
-  it("returns null when the rendered text has a different line there, so a stale render never edits", () => {
+  it("returns null when the rendered text differs from the file anywhere, so a stale render never edits", () => {
     const rendered = "- [ ] old\n- [ ] b";
     const content = "- [ ] new\n- [ ] b";
     expect(transformCheckboxAtLine(content, 0, " ", toX, rendered)).toBeNull();
-    expect(transformCheckboxAtLine(content, 1, " ", toX, rendered)).toBe("- [ ] new\n- [x] b");
+    // Line 1 is the same in both, but the render is still stale, so we don't trust it.
+    expect(transformCheckboxAtLine(content, 1, " ", toX, rendered)).toBeNull();
+  });
+
+  it("returns null for a heading embed excerpt, even when the file has the same task at that index", () => {
+    // ![[note#Evening]] renders only the excerpt and counts lines from it.
+    const content = "- [ ] meds\n## Evening\n- [ ] meds";
+    expect(transformCheckboxAtLine(content, 0, " ", toX, "- [ ] meds")).toBeNull();
+    const daily = "# A\n- [ ] t\n# H\n- [ ] t\n";
+    expect(transformCheckboxAtLine(daily, 1, " ", toX, "# H\n- [ ] t")).toBeNull();
   });
 
   it("keeps CRLF endings and compares lines without them", () => {
@@ -101,6 +111,64 @@ describe("checkboxLinesShownInReadingView", () => {
 
   it("skips fenced code inside a callout", () => {
     expect(shown("> [!note]\n> ```\n> - [ ] x\n> ```\n> - [ ] a")).toEqual([4]);
+    expect(shown("> [!note]\n> ```\n> - [ ] x\n> ```\n- [ ] y")).toEqual([4]);
+  });
+
+  it("only ends frontmatter at ---, like Obsidian does", () => {
+    expect(shown("---\na: 1\n...\n- [ ] a\n---\n- [ ] b")).toEqual([5]);
+  });
+
+  it("does not close a fence on a line with text after the fence characters", () => {
+    expect(shown("```\n- [ ] x\n``` text\n- [ ] y\n```\n- [ ] a")).toEqual([5]);
+  });
+
+  it("sees a fence that opens on a list item line, and its indented closer", () => {
+    expect(shown("- ```\n  - [ ] fake\n  ```\n- [ ] real")).toEqual([3]);
+    expect(shown("1. ```\n   - [ ] fake\n   ```\n- [ ] real")).toEqual([3]);
+    expect(shown("> - ```\n>   - [ ] fake\n>   ```\n> - [ ] real")).toEqual([3]);
+  });
+
+  it("ends a fence inside a list item when a less indented line ends the item", () => {
+    expect(shown("- ```\n  - [ ] fake\n- [ ] real")).toEqual([2]);
+  });
+
+  it("does not take a one-line ```code``` as a fence, a backtick in the info string rules it out", () => {
+    expect(shown("```foo```\n- [ ] a\n- [ ] b")).toEqual([1, 2]);
+    expect(shown("```foo```\n- [ ] a\n- [ ] b\n```js\nx\n```\n- [ ] c")).toEqual([1, 2, 6]);
+    expect(shown("```x```\n- [ ] a\n```\n- [ ] b")).toEqual([1]);
+  });
+
+  it("allows a backtick in the info string of a tilde fence", () => {
+    expect(shown("~~~a`b\n- [ ] x\n~~~\n- [ ] a")).toEqual([3]);
+  });
+
+  it("does not close a top-level fence with a quoted fence line", () => {
+    expect(shown("```\n> ```\n- [ ] a\n```\n- [ ] b")).toEqual([4]);
+  });
+
+  it("ends a fence inside a blockquote when the blockquote ends", () => {
+    expect(shown("> ```\n\n- [ ] a\n```\n- [ ] b")).toEqual([2]);
+    expect(shown("> ```\n- [ ] a\n```\n- [ ] b")).toEqual([1]);
+  });
+
+  it("treats four or more spaces of indent as indented code, not a fence", () => {
+    expect(shown("    ```\n\n- [ ] a\n```\n- [ ] b")).toEqual([2]);
+    expect(shown("```\n- [ ] x\n    ```\n- [ ] y\n```\n- [ ] a")).toEqual([5]);
+  });
+});
+
+describe("isCodeFenceLine", () => {
+  it("is true for a fence line, also inside a blockquote", () => {
+    expect(isCodeFenceLine("```tasks")).toBe(true);
+    expect(isCodeFenceLine("~~~dataview")).toBe(true);
+    expect(isCodeFenceLine("> ```tasks")).toBe(true);
+  });
+
+  it("is false for list, callout and indented-code lines", () => {
+    expect(isCodeFenceLine("- [ ] a")).toBe(false);
+    expect(isCodeFenceLine("- ```")).toBe(false);
+    expect(isCodeFenceLine("> [!note]")).toBe(false);
+    expect(isCodeFenceLine("    ```")).toBe(false);
   });
 });
 
@@ -120,6 +188,23 @@ describe("transformNthCheckboxInContent, counting like reading view does", () =>
     expect(transformNthCheckboxInContent(content, 0, toX)).toBe("---\nlist:\n- [ ] meta\n---\n- [x] a\n");
   });
 
+  it("given a fence opened on a list item line, changes the real task and not the line inside the code block", () => {
+    const content = "- ```\n  - [ ] fake\n  ```\n- [ ] real";
+    expect(transformNthCheckboxInContent(content, 0, toX, " ")).toBe("- ```\n  - [ ] fake\n  ```\n- [x] real");
+  });
+
+  it("given a one-line ```code``` above, the first rendered checkbox is still the first task", () => {
+    const content = "```foo```\n- [ ] a\n- [ ] b\n```js\nx\n```\n- [ ] c\n";
+    expect(transformNthCheckboxInContent(content, 0, toX, " ")).toBe(
+      "```foo```\n- [x] a\n- [ ] b\n```js\nx\n```\n- [ ] c\n",
+    );
+  });
+
+  it("given a quoted fence that ends with its blockquote, changes the task right after it", () => {
+    const content = "> ```\n\n- [ ] a\n```\n- [ ] b";
+    expect(transformNthCheckboxInContent(content, 0, toX, " ")).toBe("> ```\n\n- [x] a\n```\n- [ ] b");
+  });
+
   it("leaves the content alone when the counted line has a different status than the rendered one", () => {
     const content = "- [ ] a\n- [/] b\n";
     expect(transformNthCheckboxInContent(content, 1, toX, " ")).toBe(content);
@@ -137,16 +222,23 @@ describe("applyReadingViewClick", () => {
     expect(result).toBe("- [ ] a\n- [ ] b\n- [x] c\n");
   });
 
-  it("given an exact line that fails the check, falls back to counting", () => {
+  it("given an exact line that fails the check, changes nothing instead of counting", () => {
     const content = "- [ ] a\n- [/] b\n";
     const result = applyReadingViewClick(content, { ...click, line: 1, expectedChar: " ", fallbackIndex: 0 }, toX);
-    expect(result).toBe("- [x] a\n- [/] b\n");
+    expect(result).toBe(content);
   });
 
-  it("given an exact line from a stale render, falls back to counting", () => {
-    const content = "- [ ] a\n- [ ] b\n";
-    const stale = { line: 0, renderedText: "- [ ] zzz\n- [ ] b\n", expectedChar: " ", fallbackIndex: 1 };
-    expect(applyReadingViewClick(content, stale, toX)).toBe("- [ ] a\n- [x] b\n");
+  it("given a stale render, changes nothing, even though counting would find a task with the same status", () => {
+    // Someone inserted "new" at the top before reading view re-rendered. The DOM index is stale too.
+    const content = "- [ ] new\n- [ ] a\n- [ ] b";
+    const stale = { line: 0, renderedText: "- [ ] a\n- [ ] b", expectedChar: " ", fallbackIndex: 0 };
+    expect(applyReadingViewClick(content, stale, toX)).toBe(content);
+  });
+
+  it("given a heading embed excerpt, changes nothing in the embedded note", () => {
+    const content = "- [ ] meds\n## Evening\n- [ ] meds";
+    const embed = { line: 0, renderedText: "- [ ] meds", expectedChar: " ", fallbackIndex: null };
+    expect(applyReadingViewClick(content, embed, toX)).toBe(content);
   });
 
   it("given no exact line, counts", () => {
@@ -160,8 +252,8 @@ describe("applyReadingViewClick", () => {
     expect(applyReadingViewClick(content, { ...click, line: 0, expectedChar: "/" }, toX)).toBe(content);
   });
 
-  it("given an exact line but no rendered status, does not trust the line and counts instead", () => {
+  it("given an exact line but no rendered status, changes nothing", () => {
     const content = "- [ ] a\n- [ ] b\n";
-    expect(applyReadingViewClick(content, { ...click, line: 1, fallbackIndex: 0 }, toX)).toBe("- [x] a\n- [ ] b\n");
+    expect(applyReadingViewClick(content, { ...click, line: 1, fallbackIndex: 0 }, toX)).toBe(content);
   });
 });
