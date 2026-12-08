@@ -127,8 +127,6 @@ const BLOCK_PREFIX_REGEX = /^((?:[ \t]{0,3}>[ ]?)*)( *)((?:(?:[-*+]|\d{1,9}[.)])
 const FENCE_REGEX = /^(`{3,}|~{3,})(.*)$/;
 
 interface BlockLine {
-  /** How many blockquote levels the line is in (count of ">"). */
-  depth: number;
   /** Spaces before the text, after the blockquote prefix. */
   indent: number;
   /** Column where the list item content starts, or `null` when the line has no list marker. */
@@ -139,9 +137,8 @@ interface BlockLine {
 
 function parseBlockLine(line: string): BlockLine {
   const m = line.match(BLOCK_PREFIX_REGEX) as RegExpMatchArray;
-  const depth = (m[1].match(/>/g) ?? []).length;
   const indent = m[2].length;
-  return { depth, indent, listContent: m[3] ? indent + m[3].length : null, body: m[4] };
+  return { indent, listContent: m[3] ? indent + m[3].length : null, body: m[4] };
 }
 
 /**
@@ -165,92 +162,6 @@ function fenceOpener(body: string): string | null {
 export function isCodeFenceLine(line: string): boolean {
   const l = parseBlockLine(line);
   return l.listContent === null && l.indent <= 3 && fenceOpener(l.body) !== null;
-}
-
-/**
- * Returns the indexes of the lines that reading view shows as checkboxes, in
- * source order. Checkbox-looking lines inside YAML frontmatter or a fenced code
- * block are not rendered as checkboxes, so counting them would shift every
- * checkbox after them onto the wrong line.
- *
- * This is not a full Markdown parser. It follows the CommonMark fence rules that
- * shift the count in real notes: fences on a list item line, fences inside
- * blockquotes, the 3-space indent limit and the backtick info string rule.
- *
- * @param lines - The file split into lines, without line endings.
- * @returns The line indexes, in order.
- */
-export function checkboxLinesShownInReadingView(lines: string[]): number[] {
-  const shown: number[] = [];
-  let i = 0;
-
-  // Frontmatter only exists when "---" is the very first line and another "---"
-  // closes it. Otherwise Obsidian renders that "---" as a horizontal rule.
-  if (lines.length > 0 && lines[0].trimEnd() === "---") {
-    const close = lines.findIndex((l, idx) => idx > 0 && l.trimEnd() === "---");
-    if (close !== -1) i = close + 1;
-  }
-
-  // The list item we are in, so we know how far a fence inside it may be indented.
-  let list: { depth: number; content: number } | null = null;
-  // The open fence: its characters, the blockquote depth and the column its
-  // container (list item or document) starts at.
-  let fence: { chars: string; depth: number; base: number } | null = null;
-
-  for (; i < lines.length; i++) {
-    const l = parseBlockLine(lines[i]);
-    const blank = l.listContent === null && l.body.trim() === "";
-
-    if (fence) {
-      // A fence inside a blockquote or list item ends together with it. Fenced
-      // code has no lazy lines, so a line with fewer ">" ends the blockquote, and
-      // a non-blank line indented less than the item ends the list item.
-      const containerEnded = l.depth < fence.depth || (!blank && l.indent < fence.base);
-      if (!containerEnded) {
-        // Only a fence line at the same blockquote depth closes the block, with
-        // the same character, at least as many of them and nothing after them.
-        // "> ```" does not close a top-level block, and "``` text" closes nothing.
-        const closer = l.body.match(FENCE_REGEX);
-        if (
-          l.depth === fence.depth &&
-          l.listContent === null &&
-          l.indent - fence.base <= 3 &&
-          closer &&
-          closer[1][0] === fence.chars[0] &&
-          closer[1].length >= fence.chars.length &&
-          closer[2].trim() === ""
-        ) {
-          fence = null;
-        }
-        continue;
-      }
-      // The container ended, so this line is outside the block: handle it below.
-      fence = null;
-    }
-
-    if (l.listContent !== null) {
-      list = { depth: l.depth, content: l.listContent };
-    } else if (!blank && list && (l.depth !== list.depth || l.indent < list.content)) {
-      list = null;
-    }
-
-    const opener = fenceOpener(l.body);
-    if (opener) {
-      // A fence right after a list marker belongs to that list item. Otherwise it
-      // belongs to the list item we are in, if it is indented that far. More than
-      // 3 spaces past its container makes it indented code, not a fence.
-      let base = 0;
-      if (l.listContent !== null) base = l.listContent;
-      else if (list && list.depth === l.depth && l.indent >= list.content) base = list.content;
-      if (l.listContent !== null || l.indent - base <= 3) {
-        fence = { chars: opener, depth: l.depth, base };
-        continue;
-      }
-    }
-
-    if (getLineCheckboxStatusCharPos(lines[i]) !== null) shown.push(i);
-  }
-  return shown;
 }
 
 /**
@@ -281,40 +192,6 @@ function transformCharAt(
   const newChar = transform(line[pos]);
   lines[lineIdx] = line.slice(0, pos) + newChar + line.slice(pos + 1);
   return joinLines(lines, endings);
-}
-
-/**
- * Applies `transform` to the status character of the `checkboxIdx`-th checkbox
- * that reading view shows (0-indexed, in source order) in `content`. Lines in
- * frontmatter and fenced code are not counted, blockquote and callout tasks are.
- * Works with LF, CRLF and lone CR line endings and keeps every line's ending.
- *
- * This is the fallback for when we can't map a click to an exact line. Counting
- * is fragile, so when we know the rendered status we also check it: if the
- * counted line holds a different status we leave the file alone.
- *
- * @param content - The full file text.
- * @param checkboxIdx - Index of the target checkbox among the rendered checkboxes.
- * @param transform - Maps the current status character to the new one.
- * @param expectedChar - The status the clicked checkbox showed, or `null` if unknown.
- * @returns The updated file text, or `content` unchanged if there is no such
- *   checkbox, its status doesn't match, or the transform keeps the same character.
- */
-export function transformNthCheckboxInContent(
-  content: string,
-  checkboxIdx: number,
-  transform: (cur: string) => string,
-  expectedChar: string | null = null,
-): string {
-  // Splitting on "\n" alone left a "\r" on every CRLF line and kept a lone-CR
-  // file as one big line. The checkbox regex ends in `.*$` and `.` doesn't match
-  // "\r", so nothing matched and a click in reading view silently did nothing.
-  const { lines, endings } = splitLines(content);
-  const lineIdx = checkboxLinesShownInReadingView(lines)[checkboxIdx];
-  if (lineIdx === undefined) return content;
-  const pos = checkboxCharPosIfStatus(lines[lineIdx], expectedChar);
-  if (pos === null) return content;
-  return transformCharAt(lines, endings, lineIdx, pos, transform);
 }
 
 /**
@@ -378,31 +255,25 @@ export interface ReadingViewClick {
   renderedText: string | null;
   /** The status the checkbox showed (from `data-task`), or `null` if unknown. */
   expectedChar: string | null;
-  /** Index among the note's rendered checkboxes, or `null` when counting is not safe (embeds, or we have a line). */
-  fallbackIndex: number | null;
 }
 
 /**
- * Works out the new file text for a checkbox clicked in reading view. When we
- * have an exact line we use it only if it passes the checks in
- * `transformCheckboxAtLine`, and otherwise we do nothing. We don't count in that
- * case: a failed check means the render is stale or is an excerpt, and the DOM
- * index comes from that same render, so counting would edit the wrong task (most
- * tasks share the blank status, so the status check can't catch it). We only
- * count when there is no line at all. Doing nothing beats editing the wrong line.
+ * Works out the new file text for a checkbox clicked in reading view. We only
+ * edit an exact line, and only when it passes the checks in
+ * `transformCheckboxAtLine`. With no line, or when a check fails, we change
+ * nothing. We used to count rendered checkboxes in that case, but the count
+ * kept going wrong (fences in lists, HTML comments, indented code), and most
+ * tasks share the blank status, so the status check could not catch it. A click
+ * that does nothing beats a click that changes the wrong task.
  */
 export function applyReadingViewClick(
   content: string,
   click: ReadingViewClick,
   transform: (cur: string) => string,
 ): string {
-  if (click.line !== null) {
-    if (click.expectedChar === null) return content;
-    const exact = transformCheckboxAtLine(content, click.line, click.expectedChar, transform, click.renderedText);
-    return exact ?? content;
-  }
-  if (click.fallbackIndex === null) return content;
-  return transformNthCheckboxInContent(content, click.fallbackIndex, transform, click.expectedChar);
+  if (click.line === null || click.expectedChar === null) return content;
+  const exact = transformCheckboxAtLine(content, click.line, click.expectedChar, transform, click.renderedText);
+  return exact ?? content;
 }
 
 /**
@@ -645,7 +516,7 @@ export default class CheckboxStatesPlugin extends Plugin {
     if (view.getMode() === "source") {
       this.applyAtCheckboxInLivePreviewMode(view, checkbox, transform);
     } else {
-      this.applyAtCheckboxInReadingMode(view, checkbox, transform);
+      this.applyAtCheckboxInReadingMode(checkbox, transform);
     }
   }
 
@@ -787,52 +658,32 @@ export default class CheckboxStatesPlugin extends Plugin {
    * file, from the post processor context) plus the checkbox's `data-line`. We
    * used to count rendered checkboxes instead, which picked the wrong line as
    * soon as something rendered differently from the source (callouts, code
-   * blocks, embeds, long notes that render lazily). Counting is now only the
-   * fallback, and never for a checkbox inside an embed.
+   * blocks, embeds, long notes that render lazily). When there is no section to
+   * map the click to, we change nothing.
    */
-  private applyAtCheckboxInReadingMode(
-    view: MarkdownView,
-    checkbox: HTMLInputElement,
-    transform: (cur: string) => string,
-  ) {
+  private applyAtCheckboxInReadingMode(checkbox: HTMLInputElement, transform: (cur: string) => string) {
     const li = checkbox.closest("li.task-list-item");
     const expectedChar = taskCharFromDataTask(li?.getAttribute("data-task") ?? null);
     const dataLine = checkbox.getAttribute("data-line") ?? li?.getAttribute("data-line") ?? null;
 
-    let file: TFile | null = null;
-    let line: number | null = null;
-    let renderedText: string | null = null;
-
+    // No section means we can't tell which line was clicked (for example a
+    // section rendered before the plugin loaded), so we change nothing.
     const section = this.sectionOf(checkbox);
+    if (!section) return;
     // Section info can change after the render (text added above), so we ask for
     // it at click time, as the Obsidian docs recommend, instead of storing a line.
-    const info = section ? section.ctx.getSectionInfo(section.el) : null;
-    if (section && info) {
-      // A section that starts with a code fence was drawn by a code block
-      // processor (Tasks, Dataview). Its data-line is not a line of this file.
-      const firstLine = splitLines(info.text).lines[info.lineStart];
-      if (firstLine === undefined || isCodeFenceLine(firstLine)) return;
-      const sourceFile = this.app.vault.getAbstractFileByPath(section.ctx.sourcePath);
-      if (!(sourceFile instanceof TFile)) return;
-      file = sourceFile;
-      line = sourceLineFromDataLine(info.lineStart, dataLine);
-      renderedText = info.text;
-    }
+    const info = section.ctx.getSectionInfo(section.el);
+    if (!info) return;
+    // A section that starts with a code fence was drawn by a code block
+    // processor (Tasks, Dataview). Its data-line is not a line of this file.
+    const firstLine = splitLines(info.text).lines[info.lineStart];
+    if (firstLine === undefined || isCodeFenceLine(firstLine)) return;
+    const file = this.app.vault.getAbstractFileByPath(section.ctx.sourcePath);
+    if (!(file instanceof TFile)) return;
+    const line = sourceLineFromDataLine(info.lineStart, dataLine);
+    const renderedText = info.text;
 
-    // We only count when there is no section mapping at all, for example for
-    // sections rendered before the plugin loaded. If we have a mapping and it
-    // failed its checks, the render is stale or an excerpt and the count would be
-    // just as wrong. Counting also only makes sense for the note this view shows:
-    // a checkbox inside an embed belongs to another file, so we leave it alone.
-    let fallbackIndex: number | null = null;
-    const insideEmbed = checkbox.closest(".markdown-embed, .internal-embed") !== null;
-    if (!info && !insideEmbed && view.file && dataLine !== null) {
-      file = view.file;
-      fallbackIndex = this.renderedCheckboxIndex(checkbox);
-    }
-    if (!file) return;
-
-    const click: ReadingViewClick = { line, renderedText, expectedChar, fallbackIndex };
+    const click: ReadingViewClick = { line, renderedText, expectedChar };
     void this.app.vault.process(file, (content) => applyReadingViewClick(content, click, transform));
   }
 
@@ -849,22 +700,6 @@ export default class CheckboxStatesPlugin extends Plugin {
       if (el.classList.contains("markdown-preview-view")) return null;
     }
     return null;
-  }
-
-  /**
-   * Returns the index of `checkbox` among the checkboxes rendered for the note
-   * itself, leaving out the ones inside embeds (they are not in this file).
-   * Only used as a fallback; see `transformNthCheckboxInContent`.
-   */
-  private renderedCheckboxIndex(checkbox: HTMLInputElement): number | null {
-    const container = checkbox.closest(".markdown-preview-view, .markdown-reading-view");
-    if (!container) return null;
-    // Other plugins' checkboxes are not lines of this file, so they must not shift the count.
-    const own = Array.from(container.querySelectorAll<HTMLInputElement>("input.task-list-item-checkbox")).filter(
-      (el) => el.closest(".markdown-embed, .internal-embed") === null && !isDrawnByOtherPlugin(el),
-    );
-    const idx = own.indexOf(checkbox);
-    return idx === -1 ? null : idx;
   }
 }
 
