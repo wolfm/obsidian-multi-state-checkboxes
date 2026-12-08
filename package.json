@@ -16,6 +16,7 @@
   "author": "Michael Wolf",
   "license": "MIT",
   "devDependencies": {
+    "@codemirror/state": "^6.7.6",
     "@codemirror/view": "^6.34.0",
     "@types/node": "^22.10.0",
     "esbuild": "^0.24.0",
