@@ -87,10 +87,41 @@ export function getLineCheckboxStatusCharPos(line: string): number | null {
 }
 
 /**
+ * Splits text into lines without their endings, plus the ending that followed
+ * each line. LF, CRLF and lone CR (old Mac files) all count as a line ending,
+ * so `lines` never carries a stray "\r" and the regexes can match cleanly.
+ * `endings[i]` is the ending after `lines[i]`; the last line has none.
+ *
+ * @param content - The full file text.
+ * @returns The lines and the endings between them.
+ */
+export function splitLines(content: string): { lines: string[]; endings: string[] } {
+  // The capture group makes split() keep the separators at the odd indexes.
+  const parts = content.split(/(\r\n|\r|\n)/);
+  const lines: string[] = [];
+  const endings: string[] = [];
+  for (let i = 0; i < parts.length; i++) {
+    if (i % 2 === 0) lines.push(parts[i]);
+    else endings.push(parts[i]);
+  }
+  return { lines, endings };
+}
+
+/**
+ * Inverse of `splitLines`: puts each line back with its own ending, so a file
+ * comes back byte for byte, mixed endings included.
+ */
+export function joinLines(lines: string[], endings: string[]): string {
+  let out = "";
+  for (let i = 0; i < lines.length; i++) out += lines[i] + (endings[i] ?? "");
+  return out;
+}
+
+/**
  * Applies `transform` to the status character of the `checkboxIdx`-th checkbox
- * (0-indexed, in source order) in `content`. Works for both LF and CRLF files
- * and keeps the line endings as they were. Returns `content` unchanged if there
- * is no such checkbox or the transform returns the same character.
+ * (0-indexed, in source order) in `content`. Works with LF, CRLF and lone CR
+ * line endings and keeps every line's ending as it was. Returns `content`
+ * unchanged if there is no such checkbox or the transform returns the same character.
  *
  * @param content - The full file text.
  * @param checkboxIdx - Index of the target checkbox among all checkbox lines.
@@ -102,15 +133,13 @@ export function transformNthCheckboxInContent(
   checkboxIdx: number,
   transform: (cur: string) => string,
 ): string {
-  const lines = content.split("\n");
+  // Splitting on "\n" alone left a "\r" on every CRLF line and kept a lone-CR
+  // file as one big line. The checkbox regex ends in `.*$` and `.` doesn't match
+  // "\r", so nothing matched and a click in reading view silently did nothing.
+  const { lines, endings } = splitLines(content);
   let count = 0;
   for (let i = 0; i < lines.length; i++) {
-    // Files saved on Windows (or by some scripts) use CRLF, so splitting on "\n"
-    // leaves a "\r" at the end of every line. The checkbox regex ends in `.*$`,
-    // and `.` doesn't match "\r", so those lines never matched and a click in
-    // reading view silently did nothing. Match without the "\r", put it back after.
-    const hasCR = lines[i].endsWith("\r");
-    const line = hasCR ? lines[i].slice(0, -1) : lines[i];
+    const line = lines[i];
     const pos = getLineCheckboxStatusCharPos(line);
     if (pos === null) continue;
 
@@ -122,9 +151,10 @@ export function transformNthCheckboxInContent(
       const newLine = setLineCheckboxStatus(line, newChar);
       if (newLine === null) return content;
 
-      // Keep this line's own ending, so a file that mixes LF and CRLF stays as it was.
-      lines[i] = hasCR ? newLine + "\r" : newLine;
-      return lines.join("\n");
+      // Every other line and every ending stays untouched, so a file that mixes
+      // endings comes back exactly as it was apart from this one character.
+      lines[i] = newLine;
+      return joinLines(lines, endings);
     }
     count++;
   }
