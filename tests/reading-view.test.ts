@@ -104,11 +104,16 @@ describe("isCodeFenceLine", () => {
     expect(isCodeFenceLine("```tasks")).toBe(true);
     expect(isCodeFenceLine("~~~dataview")).toBe(true);
     expect(isCodeFenceLine("> ```tasks")).toBe(true);
+    expect(isCodeFenceLine("> > ```")).toBe(true);
+    expect(isCodeFenceLine(">```")).toBe(true);
+    expect(isCodeFenceLine("   ~~~ a`b")).toBe(true);
   });
 
   it("is false for list, callout and indented-code lines", () => {
     expect(isCodeFenceLine("- [ ] a")).toBe(false);
     expect(isCodeFenceLine("- ```")).toBe(false);
+    expect(isCodeFenceLine("1. ```")).toBe(false);
+    expect(isCodeFenceLine("> - [ ] a")).toBe(false);
     expect(isCodeFenceLine("> [!note]")).toBe(false);
     expect(isCodeFenceLine("    ```")).toBe(false);
   });
