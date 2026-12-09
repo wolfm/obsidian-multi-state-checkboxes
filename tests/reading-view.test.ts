@@ -399,6 +399,17 @@ describe("reading view right-click on a task", () => {
     expect(view.text()).toBe("- [ ] a\n- [x] b");
   });
 
+  // On a Mac, Ctrl+click is a right-click: the browser sends a mousedown with the
+  // left button and Ctrl held, then a contextmenu, and no click.
+  it("on a Mac Ctrl+click, changes nothing until a status is picked, then sets it", () => {
+    const view = readingView("- [ ] a");
+    const menu = view.macCtrlClick(task(view.section(0, 0), "0", ""));
+    expect(view.text()).toBe("- [ ] a");
+    expect(menu.blocked).toBe(true);
+    menu.pick("[x]");
+    expect(view.text()).toBe("- [x] a");
+  });
+
   it("leaves the menu to the browser when we cannot map the task", () => {
     const view = readingView("- [/] a");
     expect(view.rightClick(task(view.section(0, 0), "0", ""))).toMatchObject({ blocked: false, items: null });

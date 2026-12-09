@@ -59,6 +59,25 @@ describe("Live Preview click on a task line", () => {
     expect(lp.text()).toBe("- [x] doing");
   });
 
+  // On a Mac, Ctrl+click is a right-click: the browser sends a mousedown with the
+  // left button and Ctrl held, then a contextmenu, and no click.
+  it("only opens our menu on a Mac Ctrl+click, and sets the status picked", () => {
+    const lp = livePreview("- [ ] a", () => 0);
+    const checkbox = el("input", ["task-list-item-checkbox"], {}, el("div", ["cm-line"], {}, lp.contentDOM));
+    const menu = lp.macCtrlClick(checkbox);
+    expect(lp.text()).toBe("- [ ] a");
+    expect(menu.blocked).toBe(true);
+    menu.pick("[x]");
+    expect(lp.text()).toBe("- [x] a");
+  });
+
+  it("cycles the task once on a Ctrl+click off a Mac, where a click follows", () => {
+    const lp = livePreview("- [ ] a", () => 0);
+    const checkbox = el("input", ["task-list-item-checkbox"], {}, el("div", ["cm-line"], {}, lp.contentDOM));
+    lp.press(checkbox, checkbox, { ctrlKey: true });
+    expect(lp.text()).toBe("- [/] a");
+  });
+
   it("leaves a checkbox on a line we cannot read to Obsidian", () => {
     // A task in a quote in a list item. We do not read that form.
     const lp = livePreview("- > - [ ] a", () => 0);

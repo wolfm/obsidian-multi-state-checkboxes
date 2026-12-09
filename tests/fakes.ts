@@ -78,6 +78,7 @@ export class FakeEvent {
     readonly button = 0,
     // The click count. A click from the keyboard or from code has 0.
     readonly detail = 1,
+    readonly ctrlKey = false,
   ) {}
   preventDefault() {
     this.prevented = true;
@@ -133,12 +134,18 @@ function fakeView(mode: "source" | "preview", editorView: unknown = null): Markd
  * click), "left alone" when it blocked neither (Obsidian or the plugin that drew
  * the checkbox handles it), and says which one it blocked otherwise.
  * `clickTarget` is where the click lands, when the view was drawn again between
- * the mousedown and the click.
+ * the mousedown and the click. `ctrlKey` holds Ctrl down, as on Windows and
+ * Linux, where a Ctrl+click is still a click.
  */
-export function press(plugin: CheckboxStatesPlugin, checkbox: FakeElement, clickTarget = checkbox): string {
+export function press(
+  plugin: CheckboxStatesPlugin,
+  checkbox: FakeElement,
+  clickTarget = checkbox,
+  { ctrlKey = false } = {},
+): string {
   const handlers = plugin as unknown as { onCheckboxMousedown: Handler; onCheckboxClickSuppress: Handler };
-  const mousedown = new FakeEvent(checkbox);
-  const click = new FakeEvent(clickTarget);
+  const mousedown = new FakeEvent(checkbox, 0, 1, ctrlKey);
+  const click = new FakeEvent(clickTarget, 0, 1, ctrlKey);
   handlers.onCheckboxMousedown.call(plugin, mousedown as unknown as MouseEvent);
   handlers.onCheckboxClickSuppress.call(plugin, click as unknown as MouseEvent);
   const blocked = (e: FakeEvent) => e.prevented && e.stopped;
@@ -170,6 +177,17 @@ export function labelPress(plugin: CheckboxStatesPlugin, label: FakeElement, che
   const passedOn = new FakeEvent(checkbox);
   handlers.onCheckboxClickSuppress.call(plugin, passedOn as unknown as MouseEvent);
   return passedOn.prevented || passedOn.stopped;
+}
+
+/**
+ * Ctrl+clicks `checkbox` on a Mac, where that is a right-click: the browser
+ * sends a mousedown with the left button and Ctrl held, then a contextmenu, and
+ * no click. Returns what `rightClick` returns.
+ */
+export function macCtrlClick(plugin: CheckboxStatesPlugin, checkbox: FakeElement) {
+  const handlers = plugin as unknown as { onCheckboxMousedown: Handler };
+  handlers.onCheckboxMousedown.call(plugin, new FakeEvent(checkbox, 0, 1, true) as unknown as MouseEvent);
+  return rightClick(plugin, checkbox);
 }
 
 /**
@@ -216,7 +234,9 @@ export function livePreview(source: string, posOf: (node: FakeElement) => number
     plugin,
     contentDOM,
     text: () => doc.toString(),
-    press: (checkbox: FakeElement, clickTarget = checkbox) => press(plugin, checkbox, clickTarget),
+    press: (checkbox: FakeElement, clickTarget = checkbox, options = {}) =>
+      press(plugin, checkbox, clickTarget, options),
+    macCtrlClick: (checkbox: FakeElement) => macCtrlClick(plugin, checkbox),
     labelPress: (label: FakeElement, checkbox: FakeElement) => labelPress(plugin, label, checkbox),
     keyboardClick: (checkbox: FakeElement) => keyboardClick(plugin, checkbox),
     rightClick: (checkbox: FakeElement) => rightClick(plugin, checkbox),
@@ -250,6 +270,7 @@ export function readingView(content: string, { inView = true } = {}) {
       return sectionEl;
     },
     press: (checkbox: FakeElement, clickTarget = checkbox) => press(plugin, checkbox, clickTarget),
+    macCtrlClick: (checkbox: FakeElement) => macCtrlClick(plugin, checkbox),
     rightClick: (checkbox: FakeElement) => rightClick(plugin, checkbox),
     keyboardClick: (checkbox: FakeElement) => keyboardClick(plugin, checkbox),
   };
