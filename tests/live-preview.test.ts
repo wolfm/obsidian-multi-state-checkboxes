@@ -195,6 +195,17 @@ describe("Live Preview click on a task in a rendered block, like a callout", () 
     expect(lp.text()).toBe(source);
   });
 
+  it("leaves a task that a plugin rendered inside a callout task's text to that plugin", () => {
+    // Dataview renders the Markdown of an inline query inside the host task's
+    // text, and its data-line counts from that Markdown: 1 points at "pay rent".
+    const source = "> [!todo] T\n> - [ ] pay rent\n> - [ ] see $= dv.paragraph('x\\n- [ ] q')";
+    const { lp, checkbox: host } = callout(source, 0, "2", "");
+    const query = el("span", ["dataview", "dataview-inline-query"], {}, host.parentElement);
+    const checkbox = task(el("ul", ["contains-task-list"], {}, el("div", [], {}, query)), "1", "");
+    expect(lp.press(checkbox)).toBe("left alone");
+    expect(lp.text()).toBe(source);
+  });
+
   it("leaves a checkbox in a code block widget, such as a query, alone", () => {
     const source = "```query\n- [ ] q\n```";
     const { lp, checkbox } = callout(source, 0, "1", "");
@@ -244,6 +255,18 @@ describe("which checkboxes the plugin handles", () => {
     const li = el("li", ["task-list-item"], {}, section());
     const checkbox = el("input", ["task-list-item-checkbox"], {}, li);
     expect(checkboxFromEvent(checkbox)).toBeNull();
+  });
+
+  // Markdown never puts a list inside a paragraph or inline text, so a plugin
+  // drew it there from its own text.
+  it("leaves a task list inside a paragraph or inline text alone", () => {
+    for (const tag of ["p", "span"]) {
+      const host = el("li", ["task-list-item"], { "data-line": "0", "data-task": "" }, section());
+      const inline = el(tag, [], {}, host);
+      const li = el("li", ["task-list-item"], { "data-line": "0", "data-task": "" }, el("ul", [], {}, inline));
+      const checkbox = el("input", ["task-list-item-checkbox"], { "data-line": "0" }, li);
+      expect(checkboxFromEvent(checkbox)).toBeNull();
+    }
   });
 
   it("ignores inputs that are not task checkboxes", () => {

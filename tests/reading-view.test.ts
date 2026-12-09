@@ -373,6 +373,18 @@ describe("reading view click we cannot map is left to Obsidian", () => {
     expect(view.text()).toBe("text\n- [ ] b");
   });
 
+  it("leaves a task that a plugin rendered inside another task's text to that plugin", () => {
+    // Dataview renders the Markdown of an inline query inside the host task's
+    // text, and its data-line counts from that Markdown: 0 points at "pay rent".
+    const content = "- [ ] pay rent\n- [ ] see `$= dv.paragraph('- [ ] q')`";
+    const view = readingView(content);
+    const host = task(el("ul", [], {}, view.section(0, 1)), "1", "");
+    const query = el("span", ["dataview", "dataview-inline-query"], {}, host.parentElement);
+    const checkbox = task(el("ul", ["contains-task-list"], {}, el("div", [], {}, query)), "0", "");
+    expect(view.press(checkbox)).toBe("left alone");
+    expect(view.text()).toBe(content);
+  });
+
   it("leaves a task in a section that is a code block", () => {
     const view = readingView("```query\n- [ ] q\n```");
     expect(view.press(task(view.section(0, 2), "1", ""))).toBe("left alone");
