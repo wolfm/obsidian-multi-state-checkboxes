@@ -328,6 +328,17 @@ describe("reading view click on a task", () => {
     });
   });
 
+  // With the Tasks plugin on, reading view shows each task of the note as Tasks
+  // draws it: same data-line and data-task, plus the class of its query results.
+  // Left to Tasks, a click only turns the task on and off.
+  it("cycles a note task that the Tasks plugin drew, and shows our menu for it", () => {
+    const view = readingView("- [/] doing");
+    const checkbox = task(view.section(0, 0), "0", "/", ["plugin-tasks-list-item"]);
+    expect(view.rightClick(checkbox).blocked).toBe(true);
+    expect(view.press(checkbox)).toBe("handled");
+    expect(view.text()).toBe("- [x] doing");
+  });
+
   it("cycles a task whose text holds a line separator (U+2028), which ends no line", () => {
     expect(clickTask("- [ ] a b\n- [ ] c", 0)).toBe("- [/] a b\n- [ ] c");
   });

@@ -239,9 +239,18 @@ describe("which checkboxes the plugin handles", () => {
   });
 
   it("leaves a Tasks query result alone, even though it has data-line", () => {
-    const li = el("li", ["task-list-item", "plugin-tasks-list-item"], { "data-line": "0", "data-task": "" }, section());
+    const query = el("div", ["block-language-tasks"], {}, section());
+    const li = el("li", ["task-list-item", "plugin-tasks-list-item"], { "data-line": "0", "data-task": "" }, query);
     const checkbox = el("input", ["task-list-item-checkbox"], { "data-line": "0" }, li);
     expect(checkboxFromEvent(checkbox)).toBeNull();
+  });
+
+  // With the Tasks plugin on, reading view shows each task of the note as Tasks
+  // draws it, with the class of its query results and the note's own data-line.
+  it("handles a note task that the Tasks plugin drew in reading view", () => {
+    const li = el("li", ["task-list-item", "plugin-tasks-list-item"], { "data-line": "0", "data-task": "" }, section());
+    const checkbox = el("input", ["task-list-item-checkbox"], { "data-line": "0" }, li);
+    expect(checkboxFromEvent(checkbox)).toBe(checkbox);
   });
 
   it("leaves a checkbox in a code block section alone, such as a Dataview query", () => {
