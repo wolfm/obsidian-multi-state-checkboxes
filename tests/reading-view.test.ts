@@ -266,6 +266,33 @@ describe("reading view click on a task", () => {
     expect(view.text()).toBe("- - [/] task");
   });
 
+  // A list item can start with a quote: "- > - [/] task" is a list item that
+  // holds a quote that holds the task.
+  describe("in a quote inside a list item", () => {
+    function quotedTask(content: string) {
+      const view = readingView(content);
+      const outer = el("li", [], { "data-line": "0" }, el("ul", [], {}, view.section(0, 0)));
+      const checkbox = task(el("ul", [], {}, el("blockquote", [], {}, outer)), "0", "/");
+      return { view, checkbox };
+    }
+
+    it("cycles the task", () => {
+      for (const content of ["- > - [/] task", "1. > - [/] task"]) {
+        const { view, checkbox } = quotedTask(content);
+        expect(view.press(checkbox)).toBe("handled");
+        expect(view.text()).toBe(content.replace("[/]", "[x]"));
+      }
+    });
+
+    it("shows our status menu and sets the status picked", () => {
+      const { view, checkbox } = quotedTask("- > - [/] task");
+      const menu = view.rightClick(checkbox);
+      expect(menu.blocked).toBe(true);
+      menu.pick("[x]");
+      expect(view.text()).toBe("- > - [x] task");
+    });
+  });
+
   // Reading view draws "- [ ] - [ ] b" as a task whose item holds a list with a
   // second task. Both checkboxes get the same data-line.
   describe("on a line that holds two tasks", () => {

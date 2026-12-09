@@ -78,12 +78,15 @@ describe("Live Preview click on a task line", () => {
     expect(lp.text()).toBe("- [/] a");
   });
 
-  it("leaves a checkbox on a line we cannot read to Obsidian", () => {
-    // A task in a quote in a list item. We do not read that form.
-    const lp = livePreview("- > - [ ] a", () => 0);
+  it("cycles a task in a quote inside a list item", () => {
+    expect(clickFirstLine("- > - [ ] task")).toBe("- > - [/] task");
+  });
+
+  it("leaves a checkbox to Obsidian when we find no task on its line", () => {
+    const lp = livePreview("text", () => 0);
     const checkbox = el("input", ["task-list-item-checkbox"], {}, el("div", ["cm-line"], {}, lp.contentDOM));
     expect(lp.press(checkbox)).toBe("left alone");
-    expect(lp.text()).toBe("- > - [ ] a");
+    expect(lp.text()).toBe("text");
   });
 
   it("leaves a checkbox in a canvas card, which is in no Markdown view, and shows no menu of ours", () => {

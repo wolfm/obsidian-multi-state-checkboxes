@@ -74,6 +74,13 @@ describe("lineStatusChar", () => {
     ["task in a list nested on the same line", "- - [ ] task", " "],
     ["ordered item holding a bullet task", "1. - [x] task", "x"],
     ["quoted list nested on the same line", "> * + [/] task", "/"],
+    // A list item can also start with a quote, and the task is in that quote.
+    ["task in a quote inside a list item", "- > - [ ] task", " "],
+    ["task in a quote inside an ordered item", "1. > - [/] task", "/"],
+    ["quoted item holding a quoted task", "> - > - [x] task", "x"],
+    ["quote with no space after > inside a list item", "* >- [/] task", "/"],
+    ["callout header inside a list item returns null", "- > [!note] title", null],
+    ["quote text inside a list item returns null", "- > [ ] text", null],
     // GFM: whitespace or the end of the line must follow "]". U+2028 and U+2029
     // are not line endings in Markdown or CodeMirror, just text.
     ["line separator in the text", "- [ ] a b", " "],
@@ -98,6 +105,9 @@ describe("lineStatusChar on long lines that are not tasks", () => {
     ["long ordered markers", "123456789012. ".repeat(5000) + "x"],
     ["a long number", "1".repeat(50000) + "x"],
     ["only spaces", " ".repeat(50000) + "x"],
+    ["quotes inside list items", "- > ".repeat(10000) + "x"],
+    ["list items inside quotes", "> - ".repeat(10000) + "x"],
+    ["quotes inside ordered items, no spaces", "1. >".repeat(10000) + "x"],
   ])("%s", (_name, line) => {
     const start = performance.now();
     expect(getLineCheckboxStatusChar(line)).toBeNull();
@@ -120,6 +130,7 @@ describe("statusCharPos", () => {
     ["nested blockquote", "> > - [ ] task", 7],
     ["ordered with )", "1) [x] task", 4],
     ["list nested on the same line", "- - [ ] task", 5],
+    ["quote inside a list item", "- > - [ ] task", 7],
   ])("%s", (_name, line, expected) => {
     expect(getLineCheckboxStatusCharPos(line)).toBe(expected);
   });
@@ -132,6 +143,7 @@ describe("statusCharPos", () => {
     ["second of two tasks on a line", "- [ ] - [ ] a", 1, 9],
     ["second task, quoted and ordered", "> 1. [x] - [/] a", 1, 12],
     ["third task on a line", "- [ ] * [ ] + [x] a", 2, 15],
+    ["second task, in a quote in the first one's item", "- [ ] - > - [ ] b", 1, 13],
     ["no second task when text comes first", "- [ ] a - [ ] b", 1, null],
     ["no second task on a line with one", "- [ ] a", 1, null],
   ])("%s", (_name, line, nth, expected) => {
@@ -162,6 +174,7 @@ describe("setLineStatus", () => {
     ["preserve nested callout prefix", ">> - [x] task", "/", ">> - [/] task"],
     ["preserve ) marker", "1) [ ] task", "x", "1) [x] task"],
     ["preserve nested list markers", "1. - [ ] task", "x", "1. - [x] task"],
+    ["preserve a quote inside a list item", "1. > - [ ] task", "x", "1. > - [x] task"],
     ["preserve a line separator in the text", "- [ ] a b", "x", "- [x] a b"],
   ])("%s", (_name, line, newChar, expected) => {
     expect(setLineCheckboxStatus(line, newChar)).toBe(expected);
@@ -225,6 +238,10 @@ describe("commands on the selected lines", () => {
       "- [a](https://x.com)",
       "1234567890. [x] x",
     ]);
+  });
+
+  it("changes a task in a quote inside a list item", () => {
+    expect(setStatusOnAll(["- > - [ ] a", "1. > - [/] b"], "x")).toEqual(["- > - [x] a", "1. > - [x] b"]);
   });
 });
 
