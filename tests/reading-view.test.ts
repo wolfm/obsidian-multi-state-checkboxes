@@ -454,6 +454,27 @@ describe("reading view click on a task in an embedded note", () => {
     expect(view.text()).toBe("# A\n- [ ] t\n# B\n- [/] t");
   });
 
+  it("counts the checkboxes of a line only inside the embed, not the host task around it", () => {
+    // "- [ ] ![[inner]]" in the host, and inner.md starts with "- [ ] - [ ] b".
+    // The host task has data-line 0 too, but it is a line of another note, so
+    // clicking the first embedded checkbox must change the first one.
+    const content = "- [ ] - [ ] b";
+    const view = readingView(content);
+    const hostTask = task(el("ul", ["contains-task-list"], {}, view.root), "0", "").closest("li")!;
+    const paragraph = el("p", [], {}, hostTask);
+    const embed = el(
+      "span",
+      ["internal-embed", "markdown-embed", "inline-embed", "is-loaded"],
+      { src: "inner" },
+      paragraph,
+    );
+    const inner = el("div", ["markdown-preview-view"], {}, el("div", ["markdown-embed-content"], {}, embed));
+    const section = view.section(0, 0, { text: content, parent: el("div", ["markdown-preview-sizer"], {}, inner) });
+    const first = task(el("ul", ["contains-task-list"], {}, section), "0", "");
+    expect(view.press(first)).toBe("handled");
+    expect(view.text()).toBe("- [/] - [ ] b");
+  });
+
   it("leaves a task in a heading embed to Obsidian: it is rendered from an excerpt", () => {
     // ![[note#B]] renders only "# B\n- [ ] t" and counts its lines from there.
     const { view, content, checkbox } = embeddedTask("note#B", "# B\n- [ ] t", 1, "0");
