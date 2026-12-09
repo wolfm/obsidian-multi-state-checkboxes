@@ -556,13 +556,7 @@ export default class CheckboxStatesPlugin extends Plugin {
   onCheckboxMousedown(event: MouseEvent) {
     this.mousedownHandled = false;
     if (event.button !== 0) return;
-    const target = this.checkboxFromEvent(event);
-    const edit = target && this.checkboxEdit(target);
-    if (!edit) return;
-    this.mousedownHandled = true;
-    event.preventDefault();
-    event.stopImmediatePropagation();
-    edit(this.cycleTransform(CycleDirection.Next));
+    this.mousedownHandled = this.cycleCheckbox(event);
   }
 
   /**
@@ -572,12 +566,37 @@ export default class CheckboxStatesPlugin extends Plugin {
    * mousedown and not by the click's target, because the view can be drawn
    * again in between. A click from the keyboard has no mousedown (its detail is
    * 0), so it is never the end of a press we handled.
+   *
+   * Any other click on a checkbox we can map cycles it here. It comes from the
+   * keyboard (Space on a focused checkbox), a screen reader, or a press on the
+   * edge of the label around a Live Preview checkbox, which the browser passes
+   * on to the checkbox. Left alone, Obsidian's toggle turns "[/]" into "[ ]".
    */
   onCheckboxClickSuppress(event: MouseEvent) {
-    if (event.button !== 0 || event.detail === 0 || !this.mousedownHandled) return;
-    this.mousedownHandled = false;
+    if (event.button !== 0) return;
+    if (event.detail !== 0 && this.mousedownHandled) {
+      this.mousedownHandled = false;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      return;
+    }
+    this.cycleCheckbox(event);
+  }
+
+  /**
+   * Cycles the checkbox `event` landed on to its next status, when we can map
+   * it, and blocks the event so Obsidian's own toggle does not run too.
+   *
+   * @returns Whether it did.
+   */
+  private cycleCheckbox(event: MouseEvent): boolean {
+    const target = this.checkboxFromEvent(event);
+    const edit = target && this.checkboxEdit(target);
+    if (!edit) return false;
     event.preventDefault();
     event.stopImmediatePropagation();
+    edit(this.cycleTransform(CycleDirection.Next));
+    return true;
   }
 
   /**
