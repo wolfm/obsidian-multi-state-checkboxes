@@ -121,17 +121,21 @@ export function joinLines(lines: string[], endings: string[]): string {
   return out;
 }
 
-// A fence (``` or ~~~) after any blockquote prefix ("> ", also nested) and at
-// most 3 spaces. 4 spaces would make it indented code, and a list marker in
-// front means it is a list line, so neither matches.
-const FENCE_LINE_REGEX = /^(?:[ \t]{0,3}>[ ]?)*[ ]{0,3}(?:`{3,}|~{3,})/;
+// A fence (``` or ~~~) after at most 3 spaces. 4 spaces would make it indented
+// code, and anything else in front (a list marker, a ">") makes the line part
+// of another block. A backtick fence cannot have a backtick after it on the
+// line ("```a``` b" is inline code), a tilde fence can.
+const FENCE_LINE_REGEX = /^ {0,3}(?:`{3,}[^`]*$|~{3,})/;
 
 /**
- * Tells whether `line` is the opening line of a fenced code block at the top of
- * a block (also inside a blockquote). We only call it on the first line of a
- * rendered section or widget. Obsidian never renders task checkboxes from a
- * fenced block itself, so a checkbox in a section that starts with a fence was
- * drawn by a code block processor of another plugin (Tasks, Dataview).
+ * Tells whether `line` opens a fenced code block at the top level of a note. We
+ * only call it on the first line of a rendered section or widget, and then the
+ * whole section is that code block. Obsidian never renders task checkboxes from
+ * a fenced block itself, so a checkbox in it was drawn by a code block processor
+ * of another plugin (Tasks, Dataview). A blockquote that opens with a fence is
+ * different: the code block is only its first part, and real tasks can follow.
+ * Code blocks nested like that are caught by their `block-language-*` class
+ * instead, see `isDrawnByOtherPlugin`.
  */
 export function isCodeFenceLine(line: string): boolean {
   return FENCE_LINE_REGEX.test(line);
@@ -665,8 +669,8 @@ export default class CheckboxStatesPlugin extends Plugin {
     // it at click time, as the Obsidian docs recommend, instead of storing a line.
     const info = section.ctx.getSectionInfo(section.el);
     if (!info) return;
-    // A section that starts with a code fence was drawn by a code block
-    // processor (Tasks, Dataview). Its data-line is not a line of this file.
+    // A section that is a code block was drawn by a code block processor
+    // (Tasks, Dataview). Its data-line is not a line of this file.
     const firstLine = splitLines(info.text).lines[info.lineStart];
     if (firstLine === undefined || isCodeFenceLine(firstLine)) return;
     const file = this.app.vault.getAbstractFileByPath(section.ctx.sourcePath);
