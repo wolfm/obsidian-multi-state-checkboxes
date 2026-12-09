@@ -91,12 +91,24 @@ export function setLineCheckboxStatus(line: string, newChar: string): string | n
 /**
  * Returns the index of the checkbox status character within the line.
  *
+ * A task can hold another task on the same line, "- [ ] - [ ] a", and reading
+ * view draws a checkbox for each. `nth` picks one of them, 0 for the first.
+ * Obsidian reads what follows a "]" as the content of that task's item, so we
+ * look for the next task there as if it were a line of its own.
+ *
  * @param line - The line of text to inspect.
- * @returns The character index, or `null` if the line is not a checkbox.
+ * @param nth - Which checkbox of the line, 0 for the first.
+ * @returns The character index, or `null` if the line has no such checkbox.
  */
-export function getLineCheckboxStatusCharPos(line: string): number | null {
-  const matches = line.match(CHECKBOX_LINE_REGEX);
-  return matches ? matches[1].length : null;
+export function getLineCheckboxStatusCharPos(line: string, nth = 0): number | null {
+  let start = 0;
+  for (let i = 0; ; i++) {
+    const matches = line.slice(start).match(CHECKBOX_LINE_REGEX);
+    if (!matches) return null;
+    const pos = start + matches[1].length;
+    if (i === nth) return pos;
+    start = pos + 2;
+  }
 }
 
 /**
@@ -151,12 +163,12 @@ export function isCodeFenceLine(line: string): boolean {
 }
 
 /**
- * Returns the position of the status character when `line` is a checkbox whose
- * status is `expectedChar`, or `null` otherwise. With `expectedChar` null any
- * checkbox line is accepted.
+ * Returns the position of the status character of the `nth` checkbox of `line`
+ * when its status is `expectedChar`, or `null` otherwise. With `expectedChar`
+ * null any status is accepted.
  */
-function checkboxCharPosIfStatus(line: string, expectedChar: string | null): number | null {
-  const pos = getLineCheckboxStatusCharPos(line);
+function checkboxCharPosIfStatus(line: string, expectedChar: string | null, nth = 0): number | null {
+  const pos = getLineCheckboxStatusCharPos(line, nth);
   if (pos === null) return null;
   if (expectedChar !== null && line[pos] !== expectedChar) return null;
   return pos;
@@ -164,9 +176,9 @@ function checkboxCharPosIfStatus(line: string, expectedChar: string | null): num
 
 /**
  * Replaces the status character at `lines[lineIdx][pos]` with `transform` of it
- * (through `setLineCheckboxStatus`, which keeps any `>` prefix) and joins the
- * file back. Every other line and every line ending stays exactly as it was, so
- * a file that mixes endings only changes by this one character.
+ * and joins the file back. Every other character and every line ending stays
+ * exactly as it was, so a file that mixes endings only changes by this one
+ * character.
  */
 function transformCharAt(
   lines: string[],
@@ -176,7 +188,7 @@ function transformCharAt(
   transform: (cur: string) => string,
 ): string {
   const line = lines[lineIdx];
-  lines[lineIdx] = setLineCheckboxStatus(line, transform(line[pos])) ?? line;
+  lines[lineIdx] = line.slice(0, pos) + transform(line[pos]) + line.slice(pos + 1);
   return joinLines(lines, endings);
 }
 
@@ -192,11 +204,11 @@ function withoutBom(text: string): string {
 }
 
 /**
- * Applies `transform` to the checkbox on line `lineIdx` (0-based) of `content`,
- * but only after checking that this really is the line that was clicked: it must
- * be a checkbox with the status reading view showed (`expectedChar`), and when
- * we have the text reading view rendered from, that text must be the whole file
- * as it is now. Comparing just the one line is not enough: a heading embed
+ * Applies `transform` to the `nth` checkbox (0 for the first) on line `lineIdx`
+ * (0-based) of `content`, but only after checking that this really is the
+ * checkbox that was clicked: it must have the status reading view showed
+ * (`expectedChar`), and when we have the text reading view rendered from, that
+ * text must be the whole file as it is now. Comparing just the one line is not enough: a heading embed
  * renders an excerpt and counts lines from it, and a note often has the same
  * task under several headings, so the line can match while being the wrong one.
  * The whole-text check also catches a render that is older than the file.
@@ -212,13 +224,14 @@ export function transformCheckboxAtLine(
   expectedChar: string,
   transform: (cur: string) => string,
   renderedText: string | null = null,
+  nth = 0,
 ): string | null {
   const { lines, endings } = splitLines(content);
   if (lineIdx < 0 || lineIdx >= lines.length) return null;
   if (renderedText !== null && withoutBom(splitLines(renderedText).lines.join("\n")) !== withoutBom(lines.join("\n"))) {
     return null;
   }
-  const pos = checkboxCharPosIfStatus(lines[lineIdx], expectedChar);
+  const pos = checkboxCharPosIfStatus(lines[lineIdx], expectedChar, nth);
   if (pos === null) return null;
   return transformCharAt(lines, endings, lineIdx, pos, transform);
 }
@@ -256,6 +269,8 @@ export interface ReadingViewClick {
   renderedText: string | null;
   /** The status the checkbox showed (from `data-task`), or `null` if unknown. */
   expectedChar: string | null;
+  /** Which checkbox of the line it is, 0 (the default) for the first. */
+  nth?: number;
 }
 
 /**
@@ -273,7 +288,8 @@ export function applyReadingViewClick(
   transform: (cur: string) => string,
 ): string {
   if (click.line === null || click.expectedChar === null) return content;
-  const exact = transformCheckboxAtLine(content, click.line, click.expectedChar, transform, click.renderedText);
+  const { line, expectedChar, renderedText, nth } = click;
+  const exact = transformCheckboxAtLine(content, line, expectedChar, transform, renderedText, nth);
   return exact ?? content;
 }
 
@@ -616,9 +632,11 @@ export default class CheckboxStatesPlugin extends Plugin {
     const editorView = view.editor.cm as EditorView;
     const doc = editorView.state.doc;
 
-    // 1-based CodeMirror line of the task, and the status we expect to find there.
+    // 1-based CodeMirror line of the task, the status we expect to find there,
+    // and which checkbox of the line it is.
     let lineNumber: number;
     let expectedChar: string | null = null;
+    let nth = 0;
 
     if (isLivePreviewLineCheckbox(checkbox)) {
       // A task in a normal line: posAtDOM lands on that line.
@@ -651,10 +669,11 @@ export default class CheckboxStatesPlugin extends Plugin {
       expectedChar = taskCharFromDataTask(checkbox.closest("li.task-list-item")?.getAttribute("data-task") ?? null);
       if (line === null || expectedChar === null || line >= doc.lines) return null;
       lineNumber = line + 1;
+      nth = checkboxIndexOnLine(checkbox);
     }
 
     const docLine = doc.line(lineNumber);
-    const charPos = checkboxCharPosIfStatus(docLine.text, expectedChar);
+    const charPos = checkboxCharPosIfStatus(docLine.text, expectedChar, nth);
     if (charPos === null) return null;
 
     return (transform) => {
@@ -702,13 +721,14 @@ export default class CheckboxStatesPlugin extends Plugin {
     // it and hold the status the checkbox showed.
     const line = sourceLineFromDataLine(info.lineStart, dataLine);
     if (line === null || line > info.lineEnd || expectedChar === null) return null;
-    if (checkboxCharPosIfStatus(lines[line] ?? "", expectedChar) === null) return null;
+    const nth = checkboxIndexOnLine(checkbox);
+    if (checkboxCharPosIfStatus(lines[line] ?? "", expectedChar, nth) === null) return null;
     const file = this.app.vault.getAbstractFileByPath(section.ctx.sourcePath);
     if (!(file instanceof TFile)) return null;
 
     // The file can still change before vault.process runs, so the edit checks the
     // line again against the file itself (see transformCheckboxAtLine).
-    const click: ReadingViewClick = { line, renderedText: info.text, expectedChar };
+    const click: ReadingViewClick = { line, renderedText: info.text, expectedChar, nth };
     return (transform) => {
       void this.app.vault.process(file, (content) => applyReadingViewClick(content, click, transform));
     };
@@ -755,6 +775,24 @@ function isDrawnByOtherPlugin(checkbox: HTMLInputElement): boolean {
  */
 function isLivePreviewLineCheckbox(checkbox: HTMLElement): boolean {
   return checkbox.closest("li, .cm-line")?.classList.contains("cm-line") ?? false;
+}
+
+/**
+ * Tells which checkbox of its line `checkbox` is, 0 for the first. Obsidian
+ * draws "- [ ] - [ ] a" as a task whose item holds a list with a second task,
+ * and gives both the same data-line. So we count the task items around this
+ * one that start on the same line.
+ */
+function checkboxIndexOnLine(checkbox: HTMLElement): number {
+  const item = checkbox.closest("li.task-list-item");
+  const line = item?.getAttribute("data-line");
+  let nth = 0;
+  let outer = item?.parentElement?.closest("li.task-list-item");
+  while (outer) {
+    if (outer.getAttribute("data-line") === line) nth++;
+    outer = outer.parentElement?.closest("li.task-list-item");
+  }
+  return nth;
 }
 
 /**
