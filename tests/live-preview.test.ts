@@ -21,6 +21,10 @@ describe("Live Preview click on a task line", () => {
     expect(clickFirstLine("1) [ ] task")).toBe("1) [/] task");
   });
 
+  it("cycles a task in a list nested on the same line", () => {
+    expect(clickFirstLine("1. - [ ] task")).toBe("1. - [/] task");
+  });
+
   it("cycles the task and blocks both the mousedown and the click", () => {
     const lp = livePreview("- [ ] a", () => 0);
     const checkbox = el("input", ["task-list-item-checkbox"], {}, el("div", ["cm-line"], {}, lp.contentDOM));

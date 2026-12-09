@@ -249,6 +249,10 @@ describe("reading view click on a task", () => {
   it("cycles an ordered task with a ) marker", () => {
     expect(clickTask("1) [ ] task\n2) [ ] next", 1)).toBe("1) [ ] task\n2) [/] next");
   });
+
+  it("cycles a task in a list nested on the same line", () => {
+    expect(clickTask("- - [ ] task", 0)).toBe("- - [/] task");
+  });
 });
 
 // When we cannot tell which line a click is for, we leave the event alone, so

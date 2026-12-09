@@ -67,8 +67,28 @@ describe("lineStatusChar", () => {
     ["callout ordered list with )", "> 1) [/] task", "/"],
     ["ordered marker of 9 digits", "123456789. [x] task", "x"],
     ["ordered marker of 10 digits returns null", "1234567890. [ ] not a list", null],
+    // A list item can start with another list item, and that one is the task.
+    ["task in a list nested on the same line", "- - [ ] task", " "],
+    ["ordered item holding a bullet task", "1. - [x] task", "x"],
+    ["quoted list nested on the same line", "> * + [/] task", "/"],
   ])("%s", (_name, line, expected) => {
     expect(getLineCheckboxStatusChar(line)).toBe(expected);
+  });
+});
+
+describe("lineStatusChar on long lines that are not tasks", () => {
+  // Each click and command runs the regex, so a line built to make it backtrack
+  // must still be answered at once.
+  it.each([
+    ["many quotes", "> ".repeat(20000) + "x"],
+    ["many list markers", "- ".repeat(20000) + "x"],
+    ["list markers with wide gaps", "-    ".repeat(10000) + "x"],
+    ["many ordered markers", "12. ".repeat(10000) + "x"],
+    ["only spaces", " ".repeat(50000) + "x"],
+  ])("%s", (_name, line) => {
+    const start = performance.now();
+    expect(getLineCheckboxStatusChar(line)).toBeNull();
+    expect(performance.now() - start).toBeLessThan(50);
   });
 });
 
@@ -86,6 +106,7 @@ describe("statusCharPos", () => {
     ["blockquote", "> - [ ] task", 5],
     ["nested blockquote", "> > - [ ] task", 7],
     ["ordered with )", "1) [x] task", 4],
+    ["list nested on the same line", "- - [ ] task", 5],
   ])("%s", (_name, line, expected) => {
     expect(getLineCheckboxStatusCharPos(line)).toBe(expected);
   });
@@ -113,6 +134,7 @@ describe("setLineStatus", () => {
     ["preserve blockquote prefix", "> - [ ] task", "x", "> - [x] task"],
     ["preserve nested callout prefix", ">> - [x] task", "/", ">> - [/] task"],
     ["preserve ) marker", "1) [ ] task", "x", "1) [x] task"],
+    ["preserve nested list markers", "1. - [ ] task", "x", "1. - [x] task"],
   ])("%s", (_name, line, newChar, expected) => {
     expect(setLineCheckboxStatus(line, newChar)).toBe(expected);
   });
