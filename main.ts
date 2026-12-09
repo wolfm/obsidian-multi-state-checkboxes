@@ -53,7 +53,8 @@ const NEW_STATUS_SUGGESTIONS: Status[] = [
 // The leading (?:\s*>)* lets tasks inside blockquotes and callouts match too,
 // e.g. "> - [ ] a" or ">> - [ ] a". It sits inside group 1, so group 2 is still
 // the status character and setLineCheckboxStatus keeps the prefix as it was.
-export const CHECKBOX_LINE_REGEX = /^((?:\s*>)*\s*(?:[-*+]|\d+\.)\s+\[)(.)(\].*)$/;
+// An ordered list marker is 1 to 9 digits and then "." or ")", as in CommonMark.
+export const CHECKBOX_LINE_REGEX = /^((?:\s*>)*\s*(?:[-*+]|\d{1,9}[.)])\s+\[)(.)(\].*)$/;
 
 /**
  * Gets the checkbox status character if the line contains a checkbox.
