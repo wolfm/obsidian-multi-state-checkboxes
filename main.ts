@@ -322,6 +322,9 @@ function isStatus(v: unknown): v is Status {
   return isPlainObject(v) && typeof v.char === "string" && v.char.length === 1 && typeof v.name === "string";
 }
 
+/** Applies `transform` to the status of the one checkbox it was made for. */
+type CheckboxEdit = (transform: (cur: string) => string) => void;
+
 export default class CheckboxStatesPlugin extends Plugin {
   settings!: CheckboxStatesSettings;
 
@@ -335,6 +338,10 @@ export default class CheckboxStatesPlugin extends Plugin {
   // this to find the source file and the section's start line. A WeakMap so
   // sections Obsidian throws away don't stay in memory.
   private sectionContexts = new WeakMap<HTMLElement, MarkdownPostProcessorContext>();
+
+  // True when we handled the last mousedown, so we also block the click that
+  // ends the same press. See onCheckboxClickSuppress.
+  private mousedownHandled = false;
 
   async onload() {
     await this.loadSettings();
@@ -498,55 +505,69 @@ export default class CheckboxStatesPlugin extends Plugin {
   }
 
   /**
-   * Applies `transform` to the source character backing the given checkbox
-   * widget, dispatching to the appropriate handler for live-preview vs. reading mode.
+   * Works out where a click on `checkbox` edits the note, and returns a function
+   * that applies a transform there. Call it right away: it holds positions in
+   * the note as it is now. Returns `null` when we cannot tell for sure, and then
+   * the handlers leave the event alone, so Obsidian's own toggle still works.
+   * That is why we decide before we block anything: a click we block and then
+   * cannot map leaves a checkbox that does nothing at all.
    */
-  private applyAtCheckbox(checkbox: HTMLInputElement, transform: (cur: string) => string) {
+  private checkboxEdit(checkbox: HTMLInputElement): CheckboxEdit | null {
+    // An embedded note's tasks live in another file, and Obsidian toggles them
+    // there itself. In Live Preview the embed can sit inside a task line of this
+    // note, and a heading embed renders only part of its note, so we leave every
+    // embed to Obsidian.
+    if (checkbox.closest(".markdown-embed, .internal-embed")) return null;
+    // A hover popover or a canvas card is in no Markdown view.
     const view = this.viewFromElement(checkbox);
-    if (!view) return;
-    if (view.getMode() === "source") {
-      this.applyAtCheckboxInLivePreviewMode(view, checkbox, transform);
-    } else {
-      this.applyAtCheckboxInReadingMode(checkbox, transform);
-    }
+    if (!view) return null;
+    return view.getMode() === "source" ? this.livePreviewEdit(view, checkbox) : this.readingViewEdit(checkbox);
   }
 
   /**
-   * Intercepts left-click on a checkbox widget and cycles its status forward,
-   * suppressing Obsidian's default toggle.
+   * Intercepts left-click on a checkbox widget we can map and cycles its status
+   * forward, suppressing Obsidian's default toggle.
    */
   onCheckboxMousedown(event: MouseEvent) {
+    this.mousedownHandled = false;
     if (event.button !== 0) return;
     const target = this.checkboxFromEvent(event);
-    if (!target) return;
+    const edit = target && this.checkboxEdit(target);
+    if (!edit) return;
+    this.mousedownHandled = true;
     event.preventDefault();
     event.stopImmediatePropagation();
-    this.applyAtCheckbox(target, this.cycleTransform(CycleDirection.Next));
+    edit(this.cycleTransform(CycleDirection.Next));
   }
 
   /**
-   * Suppresses the `click` event that follows our intercepted `mousedown` so the
-   * browser doesn't briefly flip the checkbox visual before CodeMirror redraws.
+   * Suppresses the `click` that ends a press whose `mousedown` we handled, so the
+   * browser doesn't briefly flip the checkbox visual before CodeMirror redraws,
+   * and Obsidian's own toggle doesn't run on top of our edit. We go by the
+   * mousedown and not by the click's target, because the view can be drawn
+   * again in between. A click from the keyboard has no mousedown (its detail is
+   * 0), so it is never the end of a press we handled.
    */
   onCheckboxClickSuppress(event: MouseEvent) {
-    if (event.button !== 0) return;
-    const target = this.checkboxFromEvent(event);
-    if (!target) return;
+    if (event.button !== 0 || event.detail === 0 || !this.mousedownHandled) return;
+    this.mousedownHandled = false;
     event.preventDefault();
     event.stopImmediatePropagation();
   }
 
   /**
-   * Shows a status-picker context menu when the user right-clicks a checkbox widget.
+   * Shows a status-picker context menu when the user right-clicks a checkbox
+   * widget we can map. The note can change while the menu is open, so we work
+   * out the edit again when an item is picked.
    */
   onCheckboxContextmenu(event: MouseEvent) {
     const target = this.checkboxFromEvent(event);
-    if (!target) return;
+    if (!target || !this.checkboxEdit(target)) return;
     event.preventDefault();
     event.stopImmediatePropagation();
 
     const menu = new Menu();
-    this.addStatusMenuItems(menu, (char) => this.applyAtCheckbox(target, () => char));
+    this.addStatusMenuItems(menu, (char) => this.checkboxEdit(target)?.(() => char));
     menu.showAtMouseEvent(event);
   }
 
@@ -567,8 +588,7 @@ export default class CheckboxStatesPlugin extends Plugin {
   }
 
   /**
-   * Applies `transform` to the source character backing a checkbox widget in
-   * live-preview mode.
+   * The edit for a checkbox clicked in live-preview mode (see `checkboxEdit`).
    *
    * Live preview runs a CodeMirror editor, so we can map the DOM node directly
    * to a source position via `editorView.posAtDOM` and edit through the live
@@ -582,11 +602,7 @@ export default class CheckboxStatesPlugin extends Plugin {
    * jumps the viewport away from the click. A direct dispatch leaves scroll
    * untouched.
    */
-  private applyAtCheckboxInLivePreviewMode(
-    view: MarkdownView,
-    checkbox: HTMLInputElement,
-    transform: (cur: string) => string,
-  ) {
+  private livePreviewEdit(view: MarkdownView, checkbox: HTMLInputElement): CheckboxEdit | null {
     // @ts-expect-error - cm (CodeMirror) is not in the public type definitions
     const editorView = view.editor.cm as EditorView;
     const doc = editorView.state.doc;
@@ -595,60 +611,57 @@ export default class CheckboxStatesPlugin extends Plugin {
     let lineNumber: number;
     let expectedChar: string | null = null;
 
-    // An embedded note's tasks live in another file. Its widget can also sit
-    // inside a task line of this note (an inline embed), and then posAtDOM would
-    // give us that line, so we check for embeds before anything else.
-    if (checkbox.closest(".markdown-embed, .internal-embed")) return;
-
     if (isLivePreviewLineCheckbox(checkbox)) {
       // A task in a normal line: posAtDOM lands on that line.
       try {
         lineNumber = doc.lineAt(editorView.posAtDOM(checkbox)).number;
       } catch {
-        return;
+        return null;
       }
     } else if (checkbox.closest(".cm-line")) {
       // A widget inside a line, drawn by another plugin. posAtDOM would give us
       // the line around it, and its data-line counts from its own text.
-      return;
+      return null;
     } else {
       // A task in a rendered block, like a callout. The whole callout is one
       // widget, so posAtDOM only tells us where the widget starts. Obsidian puts
       // the task's line relative to that start in data-line, and its status in
       // data-task, so we add the two up and check the status before editing.
       const block = widgetRootOf(checkbox, editorView.contentDOM);
-      if (!block) return;
+      if (!block) return null;
       let blockStartLine: number;
       try {
         blockStartLine = doc.lineAt(editorView.posAtDOM(block, 0)).number - 1;
       } catch {
-        return;
+        return null;
       }
       // A code block widget is another plugin's output (a Tasks or Dataview query),
       // its data-line is not a line of this file.
-      if (isCodeFenceLine(doc.line(blockStartLine + 1).text)) return;
+      if (isCodeFenceLine(doc.line(blockStartLine + 1).text)) return null;
       const line = sourceLineFromDataLine(blockStartLine, checkbox.getAttribute("data-line"));
       expectedChar = taskCharFromDataTask(checkbox.closest("li.task-list-item")?.getAttribute("data-task") ?? null);
-      if (line === null || expectedChar === null || line >= doc.lines) return;
+      if (line === null || expectedChar === null || line >= doc.lines) return null;
       lineNumber = line + 1;
     }
 
     const docLine = doc.line(lineNumber);
     const charPos = checkboxCharPosIfStatus(docLine.text, expectedChar);
-    if (charPos === null) return;
+    if (charPos === null) return null;
 
-    const currentChar = docLine.text[charPos];
-    const newChar = transform(currentChar);
-    if (newChar === currentChar) return;
+    return (transform) => {
+      const currentChar = docLine.text[charPos];
+      const newChar = transform(currentChar);
+      if (newChar === currentChar) return;
 
-    const charDocPos = docLine.from + charPos;
-    editorView.dispatch({
-      changes: { from: charDocPos, to: charDocPos + 1, insert: newChar },
-    });
+      const charDocPos = docLine.from + charPos;
+      editorView.dispatch({
+        changes: { from: charDocPos, to: charDocPos + 1, insert: newChar },
+      });
+    };
   }
 
   /**
-   * Applies `transform` to a checkbox clicked in reading mode.
+   * The edit for a checkbox clicked in reading mode (see `checkboxEdit`).
    *
    * Reading mode has no editor, so we rewrite the file directly via
    * `vault.process`. To find the line we use what Obsidian itself uses for its
@@ -656,33 +669,40 @@ export default class CheckboxStatesPlugin extends Plugin {
    * file, from the post processor context) plus the checkbox's `data-line`. We
    * used to count rendered checkboxes instead, which picked the wrong line as
    * soon as something rendered differently from the source (callouts, code
-   * blocks, embeds, long notes that render lazily). When there is no section to
-   * map the click to, we change nothing.
+   * blocks, embeds, long notes that render lazily).
    */
-  private applyAtCheckboxInReadingMode(checkbox: HTMLInputElement, transform: (cur: string) => string) {
+  private readingViewEdit(checkbox: HTMLInputElement): CheckboxEdit | null {
     const li = checkbox.closest("li.task-list-item");
     const expectedChar = taskCharFromDataTask(li?.getAttribute("data-task") ?? null);
     const dataLine = checkbox.getAttribute("data-line") ?? li?.getAttribute("data-line") ?? null;
 
     // No section means we can't tell which line was clicked (for example a
-    // section rendered before the plugin loaded), so we change nothing.
+    // section rendered before the plugin loaded).
     const section = this.sectionOf(checkbox);
-    if (!section) return;
+    if (!section) return null;
     // Section info can change after the render (text added above), so we ask for
     // it at click time, as the Obsidian docs recommend, instead of storing a line.
     const info = section.ctx.getSectionInfo(section.el);
-    if (!info) return;
+    if (!info) return null;
     // A section that is a code block was drawn by a code block processor
     // (Tasks, Dataview). Its data-line is not a line of this file.
-    const firstLine = splitLines(info.text).lines[info.lineStart];
-    if (firstLine === undefined || isCodeFenceLine(firstLine)) return;
-    const file = this.app.vault.getAbstractFileByPath(section.ctx.sourcePath);
-    if (!(file instanceof TFile)) return;
+    const { lines } = splitLines(info.text);
+    const firstLine = lines[info.lineStart];
+    if (firstLine === undefined || isCodeFenceLine(firstLine)) return null;
+    // data-line counts from the start of the section, so the line must be inside
+    // it and hold the status the checkbox showed.
     const line = sourceLineFromDataLine(info.lineStart, dataLine);
-    const renderedText = info.text;
+    if (line === null || line > info.lineEnd || expectedChar === null) return null;
+    if (checkboxCharPosIfStatus(lines[line] ?? "", expectedChar) === null) return null;
+    const file = this.app.vault.getAbstractFileByPath(section.ctx.sourcePath);
+    if (!(file instanceof TFile)) return null;
 
-    const click: ReadingViewClick = { line, renderedText, expectedChar };
-    void this.app.vault.process(file, (content) => applyReadingViewClick(content, click, transform));
+    // The file can still change before vault.process runs, so the edit checks the
+    // line again against the file itself (see transformCheckboxAtLine).
+    const click: ReadingViewClick = { line, renderedText: info.text, expectedChar };
+    return (transform) => {
+      void this.app.vault.process(file, (content) => applyReadingViewClick(content, click, transform));
+    };
   }
 
   /**
