@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
+import CheckboxStatesPlugin, {
   charLabel,
   charSlug,
   CycleDirection,
@@ -71,6 +71,14 @@ describe("lineStatusChar", () => {
     ["task in a list nested on the same line", "- - [ ] task", " "],
     ["ordered item holding a bullet task", "1. - [x] task", "x"],
     ["quoted list nested on the same line", "> * + [/] task", "/"],
+    // GFM: whitespace or the end of the line must follow "]". U+2028 and U+2029
+    // are not line endings in Markdown or CodeMirror, just text.
+    ["line separator in the text", "- [ ] a b", " "],
+    ["paragraph separator in the text", "- [x] a b", "x"],
+    ["task with no text", "- [ ]", " "],
+    ["tab after ]", "- [/]\ttask", "/"],
+    ["link text returns null", "- [a](https://x.com)", null],
+    ["text right after ] returns null", "- [x]done", null],
   ])("%s", (_name, line, expected) => {
     expect(getLineCheckboxStatusChar(line)).toBe(expected);
   });
@@ -135,6 +143,7 @@ describe("setLineStatus", () => {
     ["preserve nested callout prefix", ">> - [x] task", "/", ">> - [/] task"],
     ["preserve ) marker", "1) [ ] task", "x", "1) [x] task"],
     ["preserve nested list markers", "1. - [ ] task", "x", "1. - [x] task"],
+    ["preserve a line separator in the text", "- [ ] a b", "x", "- [x] a b"],
   ])("%s", (_name, line, newChar, expected) => {
     expect(setLineCheckboxStatus(line, newChar)).toBe(expected);
   });
@@ -171,6 +180,32 @@ describe("charLabel", () => {
     ["dash → '[-]'", "-", "[-]"],
   ])("%s", (_name, char, expected) => {
     expect(charLabel(char)).toBe(expected);
+  });
+});
+
+describe("commands on the selected lines", () => {
+  type CommandEditor = Parameters<CheckboxStatesPlugin["applyToEditorSelection"]>[0];
+
+  /** Selects all of `lines`, runs a command that sets the status to `char`, and returns the lines after. */
+  function setStatusOnAll(lines: string[], char: string): string[] {
+    const editor = {
+      listSelections: () => [{ anchor: { line: 0, ch: 0 }, head: { line: lines.length - 1, ch: 0 } }],
+      getCursor: () => ({ line: 0, ch: 0 }),
+      getLine: (n: number) => lines[n],
+      replaceRange: (text: string, from: { line: number; ch: number }, to: { line: number; ch: number }) => {
+        lines[from.line] = lines[from.line].slice(0, from.ch) + text + lines[from.line].slice(to.ch);
+      },
+    };
+    CheckboxStatesPlugin.prototype.applyToEditorSelection.call({}, editor as unknown as CommandEditor, () => char);
+    return lines;
+  }
+
+  it("changes the tasks and leaves link text and long numbers alone", () => {
+    expect(setStatusOnAll(["- [ ] task", "- [a](https://x.com)", "1234567890. [ ] x"], "x")).toEqual([
+      "- [x] task",
+      "- [a](https://x.com)",
+      "1234567890. [ ] x",
+    ]);
   });
 });
 

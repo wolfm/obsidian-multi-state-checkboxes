@@ -253,6 +253,10 @@ describe("reading view click on a task", () => {
   it("cycles a task in a list nested on the same line", () => {
     expect(clickTask("- - [ ] task", 0)).toBe("- - [/] task");
   });
+
+  it("cycles a task whose text holds a line separator (U+2028), which ends no line", () => {
+    expect(clickTask("- [ ] a b\n- [ ] c", 0)).toBe("- [/] a b\n- [ ] c");
+  });
 });
 
 // When we cannot tell which line a click is for, we leave the event alone, so
