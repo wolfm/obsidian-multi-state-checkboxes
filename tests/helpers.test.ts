@@ -61,6 +61,12 @@ describe("lineStatusChar", () => {
     ["indented blockquote task", "  > 1. [x] task", "x"],
     ["callout header returns null", "> [!note] title", null],
     ["blockquote text returns null", "> just a quote", null],
+    // CommonMark: an ordered list marker is 1 to 9 digits, then "." or ")".
+    ["ordered list with )", "1) [ ] task", " "],
+    ["ordered list with ), two digits", "10) [x] done", "x"],
+    ["callout ordered list with )", "> 1) [/] task", "/"],
+    ["ordered marker of 9 digits", "123456789. [x] task", "x"],
+    ["ordered marker of 10 digits returns null", "1234567890. [ ] not a list", null],
   ])("%s", (_name, line, expected) => {
     expect(getLineCheckboxStatusChar(line)).toBe(expected);
   });
@@ -79,6 +85,7 @@ describe("statusCharPos", () => {
     ["empty line returns null", "", null],
     ["blockquote", "> - [ ] task", 5],
     ["nested blockquote", "> > - [ ] task", 7],
+    ["ordered with )", "1) [x] task", 4],
   ])("%s", (_name, line, expected) => {
     expect(getLineCheckboxStatusCharPos(line)).toBe(expected);
   });
@@ -105,6 +112,7 @@ describe("setLineStatus", () => {
     ["empty line returns null", "", "x", null],
     ["preserve blockquote prefix", "> - [ ] task", "x", "> - [x] task"],
     ["preserve nested callout prefix", ">> - [x] task", "/", ">> - [/] task"],
+    ["preserve ) marker", "1) [ ] task", "x", "1) [x] task"],
   ])("%s", (_name, line, newChar, expected) => {
     expect(setLineCheckboxStatus(line, newChar)).toBe(expected);
   });

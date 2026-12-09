@@ -10,6 +10,17 @@ import { el, FakeElement, livePreview, task, useFakeInputElement } from "./fakes
 useFakeInputElement();
 
 describe("Live Preview click on a task line", () => {
+  /** Clicks the checkbox Obsidian draws on the first line of `source`, and returns the source after. */
+  function clickFirstLine(source: string) {
+    const lp = livePreview(source, () => 0);
+    lp.press(el("input", ["task-list-item-checkbox"], {}, el("div", ["cm-line"], {}, lp.contentDOM)));
+    return lp.text();
+  }
+
+  it("cycles an ordered task with a ) marker", () => {
+    expect(clickFirstLine("1) [ ] task")).toBe("1) [/] task");
+  });
+
   it("cycles the task and blocks both the mousedown and the click", () => {
     const lp = livePreview("- [ ] a", () => 0);
     const checkbox = el("input", ["task-list-item-checkbox"], {}, el("div", ["cm-line"], {}, lp.contentDOM));

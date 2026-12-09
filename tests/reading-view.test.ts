@@ -245,6 +245,10 @@ describe("reading view click on a task", () => {
   it("changes nothing in a section that is a code block, such as a query", () => {
     expect(clickTask("```query\n- [ ] q\n```", 1)).toBe("```query\n- [ ] q\n```");
   });
+
+  it("cycles an ordered task with a ) marker", () => {
+    expect(clickTask("1) [ ] task\n2) [ ] next", 1)).toBe("1) [ ] task\n2) [/] next");
+  });
 });
 
 // When we cannot tell which line a click is for, we leave the event alone, so
