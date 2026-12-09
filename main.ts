@@ -831,15 +831,18 @@ function isLivePreviewLineCheckbox(checkbox: HTMLElement): boolean {
  * Tells which checkbox of its line `checkbox` is, 0 for the first. Obsidian
  * draws "- [ ] - [ ] a" as a task whose item holds a list with a second task,
  * and gives both the same data-line. So we count the task items around this
- * one that start on the same line.
+ * one that start on the same line. We stop at the edge of the note's own
+ * preview: an embed draws a note inside the host's task, and the host's line
+ * numbers belong to another file.
  */
 function checkboxIndexOnLine(checkbox: HTMLElement): number {
   const item = checkbox.closest("li.task-list-item");
   if (!item) return 0;
   const line = taskDataLine(item);
+  const preview = item.closest(".markdown-preview-view");
   let nth = 0;
   let outer = item.parentElement?.closest("li.task-list-item");
-  while (outer) {
+  while (outer && outer.closest(".markdown-preview-view") === preview) {
     if (taskDataLine(outer) === line) nth++;
     outer = outer.parentElement?.closest("li.task-list-item");
   }
