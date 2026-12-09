@@ -25,6 +25,15 @@ export class FakeElement {
 
   readonly classList = { contains: (c: string) => this.classes.includes(c) };
 
+  /**
+   * Obsidian adds instanceOf() to every node: an instanceof that also works for
+   * the nodes of a popout window, which are made from that window's classes.
+   * The plugin only asks it about HTMLInputElement.
+   */
+  instanceOf(): boolean {
+    return this.tag === "input";
+  }
+
   getAttribute(name: string): string | null {
     return this.attrs[name] ?? null;
   }
@@ -79,8 +88,8 @@ export function calloutTask(parent: FakeElement, dataLine: string, dataTask: str
 }
 
 /**
- * The plugin checks `target instanceof HTMLInputElement`. Node has none, so
- * while these tests run our fake element plays that role.
+ * The plugin names HTMLInputElement, which Node does not have, so while these
+ * tests run our fake element plays that role.
  */
 export function useFakeInputElement() {
   const globals = globalThis as unknown as Record<string, unknown>;
