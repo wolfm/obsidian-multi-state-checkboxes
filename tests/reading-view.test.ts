@@ -6,6 +6,7 @@ import {
   taskCharFromDataTask,
   transformCheckboxAtLine,
 } from "../main";
+import { readingView, task, useFakeInputElement } from "./fakes";
 
 // Reading view used to find the clicked checkbox by counting rendered checkboxes
 // and editing the Nth checkbox line in the file. Anything that renders differently
@@ -100,13 +101,35 @@ describe("transformCheckboxAtLine", () => {
 });
 
 describe("isCodeFenceLine", () => {
-  it("is true for a fence line, also inside a blockquote", () => {
+  it("is true for a fence line at the top of a block", () => {
     expect(isCodeFenceLine("```tasks")).toBe(true);
     expect(isCodeFenceLine("~~~dataview")).toBe(true);
-    expect(isCodeFenceLine("> ```tasks")).toBe(true);
-    expect(isCodeFenceLine("> > ```")).toBe(true);
-    expect(isCodeFenceLine(">```")).toBe(true);
+    expect(isCodeFenceLine("````")).toBe(true);
     expect(isCodeFenceLine("   ~~~ a`b")).toBe(true);
+  });
+
+  // A section that starts with "> ```" is a blockquote. The code block is only
+  // its first part, and real tasks can follow it in the same section.
+  it("is false for a fence inside a blockquote", () => {
+    expect(isCodeFenceLine("> ```tasks")).toBe(false);
+    expect(isCodeFenceLine("> > ```")).toBe(false);
+    expect(isCodeFenceLine(">```")).toBe(false);
+    expect(isCodeFenceLine("> ~~~")).toBe(false);
+  });
+
+  // CommonMark: the info string of a backtick fence cannot hold a backtick, so
+  // "```a``` b" is a paragraph that starts with inline code. A tilde fence can.
+  it("is false for backticks followed by another backtick on the line", () => {
+    expect(isCodeFenceLine("```a``` b")).toBe(false);
+    expect(isCodeFenceLine("``` js`")).toBe(false);
+  });
+
+  it("answers at once for a line nested in many quotes", () => {
+    for (const line of ["> ".repeat(25) + "- [ ] task", ">   ".repeat(25) + "x"]) {
+      const start = performance.now();
+      isCodeFenceLine(line);
+      expect(performance.now() - start).toBeLessThan(50);
+    }
   });
 
   it("is false for list, callout and indented-code lines", () => {
@@ -184,5 +207,42 @@ describe("applyReadingViewClick without a section mapping", () => {
   it("changes nothing in a plain list either", () => {
     const content = "- [ ] a\n- [ ] b\n";
     expect(applyReadingViewClick(content, noMapping, toX)).toBe(content);
+  });
+});
+
+// Clicks through the plugin's mousedown and click handlers, like a real one, with
+// the default cycle: " " -> "/" -> "x".
+describe("reading view click on a task", () => {
+  useFakeInputElement();
+
+  /** Clicks the task on `line` of `content`, rendered as one section from line 0 to the end. */
+  function clickTask(content: string, line: number, status = "") {
+    const view = readingView(content);
+    const lineEnd = content.split("\n").length - 1;
+    view.press(task(view.section(0, lineEnd), String(line), status));
+    return view.text();
+  }
+
+  it("cycles a task in a blockquote that opens with a code block", () => {
+    // The whole blockquote is one section, and its first line opens a fence.
+    expect(clickTask("> ```js\n> let a = 1\n> ```\n> - [ ] task", 3)).toBe("> ```js\n> let a = 1\n> ```\n> - [/] task");
+    expect(clickTask("> ~~~\n> code\n> ~~~\n> - [ ] task", 3)).toBe("> ~~~\n> code\n> ~~~\n> - [/] task");
+    expect(clickTask("> > ```\n> > code\n> > ```\n> > - [ ] task", 3)).toBe(
+      "> > ```\n> > code\n> > ```\n> > - [/] task",
+    );
+  });
+
+  it("cycles a task in a blockquote that opens with inline code of three backticks", () => {
+    expect(clickTask("> ```a``` b\n> - [ ] task", 1)).toBe("> ```a``` b\n> - [/] task");
+  });
+
+  it("cycles a task nested 25 quotes deep at once", () => {
+    const start = performance.now();
+    expect(clickTask("> ".repeat(25) + "- [ ] task", 0)).toBe("> ".repeat(25) + "- [/] task");
+    expect(performance.now() - start).toBeLessThan(50);
+  });
+
+  it("changes nothing in a section that is a code block, such as a query", () => {
+    expect(clickTask("```query\n- [ ] q\n```", 1)).toBe("```query\n- [ ] q\n```");
   });
 });
