@@ -778,17 +778,18 @@ export default class CheckboxStatesPlugin extends Plugin {
 }
 
 /**
- * Tells whether a rendered checkbox was drawn by another plugin rather than by
- * Obsidian from a task line. Tasks query results have a `data-line`, but it is
- * the index in the query, so we spot those by their class and by the code block
- * (`block-language-*`) they are rendered in, wherever that sits. Otherwise
- * Obsidian puts `data-line` on the task checkboxes it renders, and Dataview's
- * have none. The one exception is Obsidian's own checkbox in a Live Preview
- * line, which has no `data-line` either.
+ * Tells whether a rendered checkbox was drawn by another plugin from text that
+ * is not a task line of this note. Tasks query results have a `data-line`, but
+ * it is the index in the query, so we spot those by the code block
+ * (`block-language-*`) they are rendered in, wherever that sits. Not by their
+ * class: with Tasks on, reading view shows every task of the note with that
+ * class too, and with the note's own `data-line`. Otherwise Obsidian puts
+ * `data-line` on the task checkboxes it renders, and Dataview's have none. The
+ * one exception is Obsidian's own checkbox in a Live Preview line, which has
+ * no `data-line` either.
  */
 function isDrawnByOtherPlugin(checkbox: HTMLInputElement): boolean {
   const li = checkbox.closest("li");
-  if (li?.classList.contains("plugin-tasks-list-item")) return true;
   if (checkbox.closest('[class*="block-language-"]')) return true;
   // Markdown never puts a list inside a paragraph or inline text. A task list
   // there was rendered by a plugin from its own text, like a Dataview inline
