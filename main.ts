@@ -555,14 +555,18 @@ export default class CheckboxStatesPlugin extends Plugin {
    * cannot map leaves a checkbox that does nothing at all.
    */
   private checkboxEdit(checkbox: HTMLInputElement): CheckboxEdit | null {
-    // An embedded note's tasks live in another file, and Obsidian toggles them
-    // there itself. In Live Preview the embed can sit inside a task line of this
-    // note, and a heading embed renders only part of its note, so we leave every
-    // embed to Obsidian.
-    if (checkbox.closest(".markdown-embed, .internal-embed")) return null;
     // A hover popover or a canvas card is in no Markdown view.
     const view = this.viewFromElement(checkbox);
     if (!view) return null;
+    // An embedded note's tasks live in another file, and Obsidian toggles them
+    // there itself. We only take a whole note embedded in reading view: it is
+    // rendered with that note's own sections, so its lines map like any other.
+    // A heading or block embed (![[note#B]]) renders only part of its note and
+    // counts lines from there, and in Live Preview the embed can sit inside a
+    // task line of this note, so we leave those to Obsidian.
+    const embed = checkbox.closest(".markdown-embed, .internal-embed");
+    const wholeNote = embed?.getAttribute("src")?.includes("#") === false;
+    if (embed && (view.getMode() === "source" || !wholeNote)) return null;
     return view.getMode() === "source" ? this.livePreviewEdit(view, checkbox) : this.readingViewEdit(checkbox);
   }
 
@@ -805,8 +809,10 @@ function isDrawnByOtherPlugin(checkbox: HTMLInputElement): boolean {
   if (checkbox.closest('[class*="block-language-"]')) return true;
   // Markdown never puts a list inside a paragraph or inline text. A task list
   // there was rendered by a plugin from its own text, like a Dataview inline
-  // query, and its data-line counts from that text, not from the note.
-  if (li?.closest("p, span")) return true;
+  // query, and its data-line counts from that text, not from the note. We only
+  // look up to the preview the task was rendered in: an embedded note is a span
+  // in a paragraph of the host note, and its preview holds the note's own lists.
+  if (li?.closest("p, span, .markdown-preview-view")?.matches("p, span")) return true;
   if (isLivePreviewLineCheckbox(checkbox)) return false;
   return checkbox.getAttribute("data-line") === null && (li?.getAttribute("data-line") ?? null) === null;
 }
