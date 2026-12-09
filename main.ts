@@ -50,19 +50,24 @@ const NEW_STATUS_SUGGESTIONS: Status[] = [
   { char: "<", name: "Scheduled" },
 ];
 
-// The leading (?:\s*>)* lets tasks inside blockquotes and callouts match too,
-// e.g. "> - [ ] a" or ">> - [ ] a". It sits inside group 1, so group 2 is still
-// the status character and setLineCheckboxStatus keeps the prefix as it was.
+// Before the task's own list marker, a line can hold quote markers (">") and
+// other list markers, in any order: "> - [ ] a" is a task in a quote or a
+// callout, "- - [ ] a" a list item that starts with another one, and
+// "- > - [ ] a" a list item that starts with a quote. All of that sits inside
+// group 1, so group 2 is still the status character and setLineCheckboxStatus
+// keeps the prefix as it was. The last marker before "[" must be a list
+// marker, so "> [!note]" and "- > [ ] a" are not tasks.
 // An ordered list marker is digits and then "." or ")". CommonMark stops at 9
 // digits, but Obsidian draws the checkbox for any number of them, in reading
 // view and in Live Preview, so we do too.
-// A list item can start with another one ("- - [ ] a"), so the marker repeats.
-// Each repeat starts with the marker itself, never with a space, so a long line
-// cannot be split in many ways and the regex stays fast.
+// Each repeat is a ">" or a marker and the one space after it, with only the
+// spaces before it in front, so a long line cannot be split in many ways and
+// the regex stays fast.
 // After "]" comes whitespace or the end of the line, as in GFM, so link text
 // like "- [a](url)" is not a task. The rest is [\s\S]* and not .* because "."
 // skips U+2028 and U+2029, which are plain text in a Markdown line.
-export const CHECKBOX_LINE_REGEX = /^((?:\s*>)*\s*(?:(?:[-*+]|\d+[.)])\s+)+\[)(.)(\](?=\s|$)[\s\S]*)$/;
+export const CHECKBOX_LINE_REGEX =
+  /^((?:\s*(?:>|(?:[-*+]|\d+[.)])\s))*\s*(?:[-*+]|\d+[.)])\s+\[)(.)(\](?=\s|$)[\s\S]*)$/;
 
 /**
  * Gets the checkbox status character if the line contains a checkbox.
