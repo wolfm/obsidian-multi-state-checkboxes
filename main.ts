@@ -790,6 +790,10 @@ function isDrawnByOtherPlugin(checkbox: HTMLInputElement): boolean {
   const li = checkbox.closest("li");
   if (li?.classList.contains("plugin-tasks-list-item")) return true;
   if (checkbox.closest('[class*="block-language-"]')) return true;
+  // Markdown never puts a list inside a paragraph or inline text. A task list
+  // there was rendered by a plugin from its own text, like a Dataview inline
+  // query, and its data-line counts from that text, not from the note.
+  if (li?.closest("p, span")) return true;
   if (isLivePreviewLineCheckbox(checkbox)) return false;
   return checkbox.getAttribute("data-line") === null && (li?.getAttribute("data-line") ?? null) === null;
 }
