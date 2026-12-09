@@ -491,10 +491,9 @@ export default class CheckboxStatesPlugin extends Plugin {
     const target = event.target;
     if (!(target instanceof HTMLInputElement)) return null;
     if (!target.classList.contains("task-list-item-checkbox")) return null;
-    // Checkboxes in a normal live preview line are Obsidian's own. Anywhere else
-    // we leave other plugins' checkboxes alone, so their own click handler runs
+    // We leave other plugins' checkboxes alone, so their own click handler runs
     // and toggles the task in the right file.
-    if (!target.closest(".cm-line") && isDrawnByOtherPlugin(target)) return null;
+    if (isDrawnByOtherPlugin(target)) return null;
     return target;
   }
 
@@ -601,13 +600,17 @@ export default class CheckboxStatesPlugin extends Plugin {
     // give us that line, so we check for embeds before anything else.
     if (checkbox.closest(".markdown-embed, .internal-embed")) return;
 
-    if (checkbox.closest(".cm-line")) {
+    if (isLivePreviewLineCheckbox(checkbox)) {
       // A task in a normal line: posAtDOM lands on that line.
       try {
         lineNumber = doc.lineAt(editorView.posAtDOM(checkbox)).number;
       } catch {
         return;
       }
+    } else if (checkbox.closest(".cm-line")) {
+      // A widget inside a line, drawn by another plugin. posAtDOM would give us
+      // the line around it, and its data-line counts from its own text.
+      return;
     } else {
       // A task in a rendered block, like a callout. The whole callout is one
       // widget, so posAtDOM only tells us where the widget starts. Obsidian puts
@@ -700,16 +703,29 @@ export default class CheckboxStatesPlugin extends Plugin {
 
 /**
  * Tells whether a rendered checkbox was drawn by another plugin rather than by
- * Obsidian from a task line. Obsidian puts `data-line` on its task checkboxes.
- * Dataview's have none. Tasks query results do have one, but it is the index in
- * the query, so we spot those by their class and by the code block section
- * (`block-language-*`) they are rendered in.
+ * Obsidian from a task line. Tasks query results have a `data-line`, but it is
+ * the index in the query, so we spot those by their class and by the code block
+ * (`block-language-*`) they are rendered in, wherever that sits. Otherwise
+ * Obsidian puts `data-line` on the task checkboxes it renders, and Dataview's
+ * have none. The one exception is Obsidian's own checkbox in a Live Preview
+ * line, which has no `data-line` either.
  */
 function isDrawnByOtherPlugin(checkbox: HTMLInputElement): boolean {
   const li = checkbox.closest("li");
   if (li?.classList.contains("plugin-tasks-list-item")) return true;
   if (checkbox.closest('[class*="block-language-"]')) return true;
+  if (isLivePreviewLineCheckbox(checkbox)) return false;
   return checkbox.getAttribute("data-line") === null && (li?.getAttribute("data-line") ?? null) === null;
+}
+
+/**
+ * Tells whether `checkbox` is the one Obsidian draws for a task line in Live
+ * Preview. That one sits straight in the editor line. A checkbox in a list item
+ * inside a line belongs to a widget drawn in that line instead, like an inline
+ * embed or a Dataview inline query.
+ */
+function isLivePreviewLineCheckbox(checkbox: HTMLElement): boolean {
+  return checkbox.closest("li, .cm-line")?.classList.contains("cm-line") ?? false;
 }
 
 /**
