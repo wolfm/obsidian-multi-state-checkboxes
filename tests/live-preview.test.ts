@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import CheckboxStatesPlugin from "../main";
-import { el, FakeElement, livePreview, useFakeInputElement } from "./fakes";
+import { el, FakeElement, livePreview, task, useFakeInputElement } from "./fakes";
 
 // Each click goes through the plugin's mousedown and click handlers, like a real
 // one, with the default cycle: " " -> "/" -> "x".
@@ -118,5 +118,72 @@ describe("which checkboxes the plugin handles", () => {
 
   it("ignores inputs that are not task checkboxes", () => {
     expect(checkboxFromEvent(el("input", ["other"], { "data-line": "0" }, section()))).toBeNull();
+  });
+
+  it("handles Obsidian's own Live Preview checkbox in its label in the line", () => {
+    const label = el("label", ["task-list-label"], {}, el("div", ["cm-line"]));
+    const checkbox = el("input", ["task-list-item-checkbox"], {}, label);
+    expect(checkboxFromEvent(checkbox)).toBe(checkbox);
+  });
+
+  // A widget inside a Live Preview line, like an inline embed, can hold checkboxes
+  // that other plugins drew. Being inside the line does not make them ours.
+  it("leaves a Tasks query result alone when it sits in an inline embed in a Live Preview line", () => {
+    const embed = el("span", ["internal-embed", "markdown-embed", "inline-embed"], {}, el("div", ["cm-line"]));
+    const query = el("div", ["block-language-tasks"], {}, embed);
+    const li = el("li", ["task-list-item", "plugin-tasks-list-item"], { "data-line": "0", "data-task": "" }, query);
+    const checkbox = el("input", ["task-list-item-checkbox"], { "data-line": "0" }, li);
+    expect(checkboxFromEvent(checkbox)).toBeNull();
+  });
+
+  it("leaves a Dataview inline query result alone, which has no data-line, in a Live Preview line", () => {
+    const query = el("span", ["dataview", "dataview-inline-query"], {}, el("div", ["cm-line"]));
+    const li = el(
+      "li",
+      ["task-list-item", "dataview"],
+      { "data-task": "" },
+      el("ul", ["contains-task-list"], {}, query),
+    );
+    const checkbox = el("input", ["task-list-item-checkbox"], {}, li);
+    expect(checkboxFromEvent(checkbox)).toBeNull();
+  });
+});
+
+describe("Live Preview click on a checkbox another plugin drew inside a line", () => {
+  it("leaves a Dataview inline query on a task line to Dataview and keeps the host task as it is", () => {
+    // posAtDOM on the query's checkbox gives the host line, which is a task too.
+    const source = "- [ ] Today $= dv.taskList(dv.pages().file.tasks)";
+    const lp = livePreview(source, () => 0);
+    const query = el("span", ["dataview", "dataview-inline-query"], {}, el("div", ["cm-line"], {}, lp.contentDOM));
+    const li = el(
+      "li",
+      ["task-list-item", "dataview"],
+      { "data-task": "" },
+      el("ul", ["contains-task-list"], {}, query),
+    );
+    const checkbox = el("input", ["task-list-item-checkbox"], {}, li);
+    expect(lp.press(checkbox)).toBe("left alone");
+    expect(lp.text()).toBe(source);
+  });
+
+  it("changes nothing for a task another plugin rendered inside a line, even with data-line", () => {
+    // Markdown that a plugin renders inline gets data-line relative to its own
+    // text, so it says nothing about the lines of this note.
+    const source = "- [ ] host $= dv.paragraph('- [ ] x')";
+    const lp = livePreview(source, () => 0);
+    const widget = el("span", ["dataview", "dataview-inline-query"], {}, el("div", ["cm-line"], {}, lp.contentDOM));
+    lp.press(task(widget, "0", ""));
+    expect(lp.text()).toBe(source);
+  });
+
+  it("leaves a Tasks query result in an inline embed to Tasks", () => {
+    const source = "- [ ] Review ![[Queries]] today";
+    const lp = livePreview(source, () => 0);
+    const line = el("div", ["cm-line"], {}, lp.contentDOM);
+    const embed = el("span", ["internal-embed", "markdown-embed", "inline-embed"], {}, line);
+    const query = el("div", ["block-language-tasks"], {}, embed);
+    const checkbox = task(query, "0", "", ["plugin-tasks-list-item"]);
+    expect(lp.press(checkbox)).toBe("left alone");
+    expect(lp.text()).toBe(source);
   });
 });
