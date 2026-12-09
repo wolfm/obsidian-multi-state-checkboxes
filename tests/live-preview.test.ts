@@ -3,12 +3,41 @@ import CheckboxStatesPlugin from "../main";
 import { el, FakeElement, livePreview, task, useFakeInputElement } from "./fakes";
 
 // Each click goes through the plugin's mousedown and click handlers, like a real
-// one, with the default cycle: " " -> "/" -> "x".
+// one, with the default cycle: " " -> "/" -> "x". When we cannot tell which line
+// a click is for, we leave the event alone ("left alone"), so Obsidian's own
+// toggle still works.
 
 useFakeInputElement();
 
+describe("Live Preview click on a task line", () => {
+  it("cycles the task and blocks both the mousedown and the click", () => {
+    const lp = livePreview("- [ ] a", () => 0);
+    const checkbox = el("input", ["task-list-item-checkbox"], {}, el("div", ["cm-line"], {}, lp.contentDOM));
+    expect(lp.press(checkbox)).toBe("handled");
+    expect(lp.text()).toBe("- [/] a");
+  });
+
+  it("leaves a checkbox on a line we cannot read to Obsidian", () => {
+    // A task in a quote in a list item. We do not read that form.
+    const lp = livePreview("- > - [ ] a", () => 0);
+    const checkbox = el("input", ["task-list-item-checkbox"], {}, el("div", ["cm-line"], {}, lp.contentDOM));
+    expect(lp.press(checkbox)).toBe("left alone");
+    expect(lp.text()).toBe("- > - [ ] a");
+  });
+
+  it("leaves a checkbox in a canvas card, which is in no Markdown view, and shows no menu of ours", () => {
+    const lp = livePreview("- [ ] a", () => 0, { inView: false });
+    const checkbox = el("input", ["task-list-item-checkbox"], {}, el("div", ["cm-line"], {}, lp.contentDOM));
+    expect(lp.press(checkbox)).toBe("left alone");
+    expect(lp.rightClick(checkbox)).toMatchObject({ blocked: false, items: null });
+    expect(lp.text()).toBe("- [ ] a");
+  });
+});
+
 describe("Live Preview click on a checkbox inside an embed", () => {
-  it("changes nothing when the embed is drawn inline, inside the host's task line", () => {
+  // The task lives in the embedded note, and Obsidian toggles it there itself.
+
+  it("leaves it to Obsidian when the embed is drawn inline, inside the host's task line", () => {
     // "- [ ] Review ![[Checklist]] today": Obsidian draws the embed inside the
     // .cm-line of the host task. posAtDOM on a node in the embed gives the
     // host line, but the task the user clicked lives in Checklist.md.
@@ -16,9 +45,16 @@ describe("Live Preview click on a checkbox inside an embed", () => {
     const lp = livePreview(source, () => 0);
     const line = el("div", ["cm-line"], {}, lp.contentDOM);
     const embed = el("span", ["internal-embed", "markdown-embed", "inline-embed"], {}, line);
-    const li = el("li", ["task-list-item"], { "data-task": "", "data-line": "0" }, embed);
-    const checkbox = el("input", ["task-list-item-checkbox"], { "data-line": "0" }, li);
-    lp.press(checkbox);
+    expect(lp.press(task(embed, "0", ""))).toBe("left alone");
+    expect(lp.text()).toBe(source);
+  });
+
+  it("leaves it to Obsidian when the embed is a block of its own", () => {
+    const source = "![[Checklist]]";
+    const lp = livePreview(source, () => 0);
+    const embed = el("div", ["cm-embed-block", "internal-embed", "markdown-embed"], {}, lp.contentDOM);
+    const preview = el("div", ["markdown-preview-view"], {}, embed);
+    expect(lp.press(task(preview, "0", ""))).toBe("left alone");
     expect(lp.text()).toBe(source);
   });
 });
@@ -40,7 +76,7 @@ describe("Live Preview click on a task in a rendered block, like a callout", () 
 
   it("changes the clicked task and no other, when the callout starts the note", () => {
     const { lp, checkbox } = callout("> [!todo]\n> - [ ] a\n> - [ ] b", 0, "2", "");
-    lp.press(checkbox);
+    expect(lp.press(checkbox)).toBe("handled");
     expect(lp.text()).toBe("> [!todo]\n> - [ ] a\n> - [/] b");
   });
 
@@ -51,24 +87,24 @@ describe("Live Preview click on a task in a rendered block, like a callout", () 
     expect(lp.text()).toBe("intro\n\n> [!todo]\n> - [/] a\n> - [ ] b");
   });
 
-  it("changes nothing when the line holds a different status than the one shown", () => {
+  it("leaves it to Obsidian when the line holds a different status than the one shown", () => {
     const source = "> [!todo]\n> - [ ] a\n> - [ ] b";
     const { lp, checkbox } = callout(source, 0, "2", "x");
-    lp.press(checkbox);
+    expect(lp.press(checkbox)).toBe("left alone");
     expect(lp.text()).toBe(source);
   });
 
-  it("changes nothing when data-line points past the end of the note", () => {
+  it("leaves it to Obsidian when data-line points past the end of the note", () => {
     const source = "> [!todo]\n> - [ ] a";
     const { lp, checkbox } = callout(source, 0, "5", "");
-    lp.press(checkbox);
+    expect(lp.press(checkbox)).toBe("left alone");
     expect(lp.text()).toBe(source);
   });
 
-  it("changes nothing in a code block widget, such as a Tasks query", () => {
-    const source = "```tasks\n- [ ] q\n```";
+  it("leaves a checkbox in a code block widget, such as a query, alone", () => {
+    const source = "```query\n- [ ] q\n```";
     const { lp, checkbox } = callout(source, 0, "1", "");
-    lp.press(checkbox);
+    expect(lp.press(checkbox)).toBe("left alone");
     expect(lp.text()).toBe(source);
   });
 });

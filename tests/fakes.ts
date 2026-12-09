@@ -3,7 +3,7 @@ import { afterAll, beforeAll } from "vitest";
 import CheckboxStatesPlugin from "../main";
 // The same module main.ts gets for "obsidian" (see vitest.config.ts), so
 // instanceof checks in main.ts see these classes.
-import { MarkdownView, TFile } from "./stubs/obsidian";
+import { MarkdownView, Menu, TFile } from "./stubs/obsidian";
 
 // The tests run without a browser, so we build tiny fake elements that only have
 // what the plugin reads: parentElement, closest(), getAttribute() and classList.
@@ -132,11 +132,13 @@ function fakeView(mode: "source" | "preview", editorView: unknown = null): Markd
  * click. Returns "handled" when the plugin blocked both events (it handles the
  * click), "left alone" when it blocked neither (Obsidian or the plugin that drew
  * the checkbox handles it), and says which one it blocked otherwise.
+ * `clickTarget` is where the click lands, when the view was drawn again between
+ * the mousedown and the click.
  */
-export function press(plugin: CheckboxStatesPlugin, checkbox: FakeElement): string {
+export function press(plugin: CheckboxStatesPlugin, checkbox: FakeElement, clickTarget = checkbox): string {
   const handlers = plugin as unknown as { onCheckboxMousedown: Handler; onCheckboxClickSuppress: Handler };
   const mousedown = new FakeEvent(checkbox);
-  const click = new FakeEvent(checkbox);
+  const click = new FakeEvent(clickTarget);
   handlers.onCheckboxMousedown.call(plugin, mousedown as unknown as MouseEvent);
   handlers.onCheckboxClickSuppress.call(plugin, click as unknown as MouseEvent);
   const blocked = (e: FakeEvent) => e.prevented && e.stopped;
@@ -145,12 +147,43 @@ export function press(plugin: CheckboxStatesPlugin, checkbox: FakeElement): stri
   return `mousedown blocked: ${blocked(mousedown)}, click blocked: ${blocked(click)}`;
 }
 
+/** Sends a click with no mousedown before it, as the keyboard does. Returns whether the plugin blocked it. */
+export function keyboardClick(plugin: CheckboxStatesPlugin, checkbox: FakeElement): boolean {
+  const click = new FakeEvent(checkbox, 0, 0);
+  (plugin as unknown as { onCheckboxClickSuppress: Handler }).onCheckboxClickSuppress.call(
+    plugin,
+    click as unknown as MouseEvent,
+  );
+  return click.prevented || click.stopped;
+}
+
+/**
+ * Right-clicks `checkbox`. Returns whether the plugin blocked the event (so the
+ * browser shows no menu of its own) and the item titles of the menu it showed.
+ * `pick` picks the item whose title has `text`.
+ */
+export function rightClick(plugin: CheckboxStatesPlugin, checkbox: FakeElement) {
+  Menu.shown = null;
+  const event = new FakeEvent(checkbox, 2);
+  (plugin as unknown as { onCheckboxContextmenu: Handler }).onCheckboxContextmenu.call(
+    plugin,
+    event as unknown as MouseEvent,
+  );
+  const menu = Menu.shown as Menu | null;
+  return {
+    blocked: event.prevented || event.stopped,
+    items: menu ? menu.items.map((i) => i.title) : null,
+    pick: (text: string) => menu?.items.find((i) => i.title.includes(text))?.pick(),
+  };
+}
+
 /**
  * Live Preview of `source`. `posOf` plays CodeMirror's posAtDOM: it gives the
  * document position of a node. Add the rendered lines and widgets under
- * `contentDOM`.
+ * `contentDOM`. `inView: false` puts the editor outside any Markdown view, like
+ * a canvas card.
  */
-export function livePreview(source: string, posOf: (node: FakeElement) => number) {
+export function livePreview(source: string, posOf: (node: FakeElement) => number, { inView = true } = {}) {
   let doc = Text.of(source.split("\n"));
   const contentDOM = el("div", ["cm-content"]);
   const editorView = {
@@ -163,12 +196,13 @@ export function livePreview(source: string, posOf: (node: FakeElement) => number
       doc = doc.replace(tr.changes.from, tr.changes.to, Text.of([tr.changes.insert]));
     },
   };
-  const plugin = fakePlugin(fakeView("source", editorView), new Map());
+  const plugin = fakePlugin(inView ? fakeView("source", editorView) : null, new Map());
   return {
     plugin,
     contentDOM,
     text: () => doc.toString(),
-    press: (checkbox: FakeElement) => press(plugin, checkbox),
+    press: (checkbox: FakeElement, clickTarget = checkbox) => press(plugin, checkbox, clickTarget),
+    rightClick: (checkbox: FakeElement) => rightClick(plugin, checkbox),
   };
 }
 
@@ -198,6 +232,8 @@ export function readingView(content: string, { inView = true } = {}) {
       sectionContexts.set(sectionEl, { sourcePath: NOTE, getSectionInfo: () => ({ text, lineStart, lineEnd }) });
       return sectionEl;
     },
-    press: (checkbox: FakeElement) => press(plugin, checkbox),
+    press: (checkbox: FakeElement, clickTarget = checkbox) => press(plugin, checkbox, clickTarget),
+    rightClick: (checkbox: FakeElement) => rightClick(plugin, checkbox),
+    keyboardClick: (checkbox: FakeElement) => keyboardClick(plugin, checkbox),
   };
 }

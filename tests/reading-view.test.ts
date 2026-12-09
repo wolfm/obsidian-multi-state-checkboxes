@@ -6,7 +6,7 @@ import {
   taskCharFromDataTask,
   transformCheckboxAtLine,
 } from "../main";
-import { readingView, task, useFakeInputElement } from "./fakes";
+import { el, readingView, task, useFakeInputElement } from "./fakes";
 
 // Reading view used to find the clicked checkbox by counting rendered checkboxes
 // and editing the Nth checkbox line in the file. Anything that renders differently
@@ -244,5 +244,91 @@ describe("reading view click on a task", () => {
 
   it("changes nothing in a section that is a code block, such as a query", () => {
     expect(clickTask("```query\n- [ ] q\n```", 1)).toBe("```query\n- [ ] q\n```");
+  });
+});
+
+// When we cannot tell which line a click is for, we leave the event alone, so
+// Obsidian's own toggle still works. Blocking it and then changing nothing would
+// leave a checkbox that does nothing at all.
+describe("reading view click we cannot map is left to Obsidian", () => {
+  useFakeInputElement();
+
+  it("handles a task we can map, and blocks both the mousedown and the click", () => {
+    const view = readingView("> - [ ] a");
+    expect(view.press(task(view.section(0, 0), "0", ""))).toBe("handled");
+    expect(view.text()).toBe("> - [/] a");
+  });
+
+  it("blocks the click that ends a handled press, even when the checkbox was drawn again in between", () => {
+    const view = readingView("- [ ] a");
+    const section = view.section(0, 0);
+    expect(view.press(task(section, "0", ""), task(section, "0", "/"))).toBe("handled");
+    expect(view.text()).toBe("- [/] a");
+  });
+
+  it("leaves a task in a section rendered before the plugin loaded", () => {
+    const view = readingView("- [ ] a");
+    const unknownSection = el("div", ["el-ul"], {}, view.root);
+    expect(view.press(task(unknownSection, "0", ""))).toBe("left alone");
+    expect(view.text()).toBe("- [ ] a");
+  });
+
+  it("leaves a task whose status differs from the line it points to", () => {
+    const view = readingView("- [/] a");
+    expect(view.press(task(view.section(0, 0), "0", ""))).toBe("left alone");
+    expect(view.text()).toBe("- [/] a");
+  });
+
+  it("leaves a task whose data-line points outside its section", () => {
+    // Markdown that a plugin renders inside a section counts data-line from its
+    // own text, so it can point at a task in the next section.
+    const view = readingView("text\n- [ ] b");
+    expect(view.press(task(view.section(0, 0), "1", ""))).toBe("left alone");
+    expect(view.text()).toBe("text\n- [ ] b");
+  });
+
+  it("leaves a task in a section that is a code block", () => {
+    const view = readingView("```query\n- [ ] q\n```");
+    expect(view.press(task(view.section(0, 2), "1", ""))).toBe("left alone");
+  });
+
+  it("leaves a task in an embedded note, such as a heading embed rendered from an excerpt", () => {
+    // ![[note#B]] renders only "# B\n- [ ] t" and counts its lines from there.
+    const content = "# A\n- [ ] t\n# B\n- [ ] t";
+    const view = readingView(content);
+    const embed = el("span", ["internal-embed", "markdown-embed"], { src: "note#B" }, view.root);
+    const inner = el("div", ["markdown-preview-view"], {}, el("div", ["markdown-embed-content"], {}, embed));
+    const section = view.section(1, 1, { text: "# B\n- [ ] t", parent: inner });
+    expect(view.press(task(section, "0", ""))).toBe("left alone");
+    expect(view.text()).toBe(content);
+  });
+
+  it("leaves a task in a hover popover, which is in no Markdown view, and shows no menu of ours", () => {
+    const view = readingView("- [ ] a", { inView: false });
+    const checkbox = task(view.section(0, 0), "0", "");
+    expect(view.press(checkbox)).toBe("left alone");
+    expect(view.rightClick(checkbox)).toMatchObject({ blocked: false, items: null });
+  });
+
+  it("leaves a click with no mousedown before it, like one from the keyboard", () => {
+    const view = readingView("- [ ] a");
+    expect(view.keyboardClick(task(view.section(0, 0), "0", ""))).toBe(false);
+  });
+});
+
+describe("reading view right-click on a task", () => {
+  useFakeInputElement();
+
+  it("shows our status menu and sets the status picked", () => {
+    const view = readingView("- [ ] a\n- [ ] b");
+    const menu = view.rightClick(task(view.section(0, 1), "1", ""));
+    expect(menu.blocked).toBe(true);
+    menu.pick("[x]");
+    expect(view.text()).toBe("- [ ] a\n- [x] b");
+  });
+
+  it("leaves the menu to the browser when we cannot map the task", () => {
+    const view = readingView("- [/] a");
+    expect(view.rightClick(task(view.section(0, 0), "0", ""))).toMatchObject({ blocked: false, items: null });
   });
 });
