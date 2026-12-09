@@ -411,17 +411,6 @@ describe("reading view click we cannot map is left to Obsidian", () => {
     expect(view.press(task(view.section(0, 2), "1", ""))).toBe("left alone");
   });
 
-  it("leaves a task in an embedded note, such as a heading embed rendered from an excerpt", () => {
-    // ![[note#B]] renders only "# B\n- [ ] t" and counts its lines from there.
-    const content = "# A\n- [ ] t\n# B\n- [ ] t";
-    const view = readingView(content);
-    const embed = el("span", ["internal-embed", "markdown-embed"], { src: "note#B" }, view.root);
-    const inner = el("div", ["markdown-preview-view"], {}, el("div", ["markdown-embed-content"], {}, embed));
-    const section = view.section(1, 1, { text: "# B\n- [ ] t", parent: inner });
-    expect(view.press(task(section, "0", ""))).toBe("left alone");
-    expect(view.text()).toBe(content);
-  });
-
   it("leaves a task in a hover popover, which is in no Markdown view, and shows no menu of ours", () => {
     const view = readingView("- [ ] a", { inView: false });
     const checkbox = task(view.section(0, 0), "0", "");
@@ -433,6 +422,43 @@ describe("reading view click we cannot map is left to Obsidian", () => {
     const view = readingView("- [/] a");
     expect(view.keyboardClick(task(view.section(0, 0), "0", ""))).toBe(false);
     expect(view.text()).toBe("- [/] a");
+  });
+});
+
+// ![[note]] embeds the whole note. Reading view renders it with the note's own
+// sections, so data-line counts from the embedded note and the click maps to it.
+describe("reading view click on a task in an embedded note", () => {
+  useFakeInputElement();
+
+  /**
+   * The shape Obsidian draws for ![[note]]: the embed is a span in a paragraph
+   * of the host note, and holds a preview of its own with the note's sections.
+   */
+  function embeddedTask(src: string, text: string, lineStart: number, dataLine: string) {
+    const content = "# A\n- [ ] t\n# B\n- [ ] t";
+    const view = readingView(content);
+    const paragraph = el("p", [], {}, el("div", ["el-p"], {}, view.root));
+    const embed = el("span", ["internal-embed", "markdown-embed", "inline-embed", "is-loaded"], { src }, paragraph);
+    const inner = el("div", ["markdown-preview-view"], {}, el("div", ["markdown-embed-content"], {}, embed));
+    const section = view.section(lineStart, lineStart, {
+      text,
+      parent: el("div", ["markdown-preview-sizer"], {}, inner),
+    });
+    const checkbox = task(el("ul", ["contains-task-list"], {}, section), dataLine, "");
+    return { view, content, checkbox };
+  }
+
+  it("cycles the task in the embedded note", () => {
+    const { view, checkbox } = embeddedTask("note", "# A\n- [ ] t\n# B\n- [ ] t", 3, "0");
+    expect(view.press(checkbox)).toBe("handled");
+    expect(view.text()).toBe("# A\n- [ ] t\n# B\n- [/] t");
+  });
+
+  it("leaves a task in a heading embed to Obsidian: it is rendered from an excerpt", () => {
+    // ![[note#B]] renders only "# B\n- [ ] t" and counts its lines from there.
+    const { view, content, checkbox } = embeddedTask("note#B", "# B\n- [ ] t", 1, "0");
+    expect(view.press(checkbox)).toBe("left alone");
+    expect(view.text()).toBe(content);
   });
 });
 
