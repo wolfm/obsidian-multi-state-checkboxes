@@ -40,6 +40,25 @@ describe("Live Preview click on a task line", () => {
     expect(lp.text()).toBe("- [/] a");
   });
 
+  // Obsidian draws line > label > checkbox. The checkbox's margin lies inside
+  // the label, so a press there lands on the label, and the browser passes the
+  // click on to the checkbox. Obsidian's toggle would then write "[ ]" over "[/]".
+  it("cycles the task on a press on the label around the checkbox", () => {
+    const lp = livePreview("- [/] doing", () => 0);
+    const label = el("label", ["task-list-label"], {}, el("div", ["cm-line"], {}, lp.contentDOM));
+    const checkbox = el("input", ["task-list-item-checkbox"], {}, label);
+    expect(lp.labelPress(label, checkbox)).toBe(true);
+    expect(lp.text()).toBe("- [x] doing");
+  });
+
+  it("cycles the task on a click from the keyboard", () => {
+    const lp = livePreview("- [/] doing", () => 0);
+    const label = el("label", ["task-list-label"], {}, el("div", ["cm-line"], {}, lp.contentDOM));
+    const checkbox = el("input", ["task-list-item-checkbox"], {}, label);
+    expect(lp.keyboardClick(checkbox)).toBe(true);
+    expect(lp.text()).toBe("- [x] doing");
+  });
+
   it("leaves a checkbox on a line we cannot read to Obsidian", () => {
     // A task in a quote in a list item. We do not read that form.
     const lp = livePreview("- > - [ ] a", () => 0);

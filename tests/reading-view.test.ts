@@ -369,9 +369,22 @@ describe("reading view click we cannot map is left to Obsidian", () => {
     expect(view.rightClick(checkbox)).toMatchObject({ blocked: false, items: null });
   });
 
-  it("leaves a click with no mousedown before it, like one from the keyboard", () => {
-    const view = readingView("- [ ] a");
+  it("leaves a click from the keyboard to Obsidian when we cannot map it", () => {
+    const view = readingView("- [/] a");
     expect(view.keyboardClick(task(view.section(0, 0), "0", ""))).toBe(false);
+    expect(view.text()).toBe("- [/] a");
+  });
+});
+
+// Space on a focused checkbox, or a screen reader, sends a click with no
+// mousedown before it. Left to Obsidian, its toggle turns "[/]" into "[ ]".
+describe("reading view click from the keyboard", () => {
+  useFakeInputElement();
+
+  it("cycles the task and blocks the click", () => {
+    const view = readingView("- [/] doing");
+    expect(view.keyboardClick(task(view.section(0, 0), "0", "/"))).toBe(true);
+    expect(view.text()).toBe("- [x] doing");
   });
 });
 

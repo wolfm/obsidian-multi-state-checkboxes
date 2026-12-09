@@ -158,6 +158,21 @@ export function keyboardClick(plugin: CheckboxStatesPlugin, checkbox: FakeElemen
 }
 
 /**
+ * Presses the left button on the edge of `label`, the label Live Preview puts
+ * around `checkbox`, where the checkbox does not cover it. The mousedown and the
+ * click land on the label, and the browser then passes the click on to the
+ * checkbox. Returns whether the plugin blocked that passed-on click.
+ */
+export function labelPress(plugin: CheckboxStatesPlugin, label: FakeElement, checkbox: FakeElement): boolean {
+  const handlers = plugin as unknown as { onCheckboxMousedown: Handler; onCheckboxClickSuppress: Handler };
+  handlers.onCheckboxMousedown.call(plugin, new FakeEvent(label) as unknown as MouseEvent);
+  handlers.onCheckboxClickSuppress.call(plugin, new FakeEvent(label) as unknown as MouseEvent);
+  const passedOn = new FakeEvent(checkbox);
+  handlers.onCheckboxClickSuppress.call(plugin, passedOn as unknown as MouseEvent);
+  return passedOn.prevented || passedOn.stopped;
+}
+
+/**
  * Right-clicks `checkbox`. Returns whether the plugin blocked the event (so the
  * browser shows no menu of its own) and the item titles of the menu it showed.
  * `pick` picks the item whose title has `text`.
@@ -202,6 +217,8 @@ export function livePreview(source: string, posOf: (node: FakeElement) => number
     contentDOM,
     text: () => doc.toString(),
     press: (checkbox: FakeElement, clickTarget = checkbox) => press(plugin, checkbox, clickTarget),
+    labelPress: (label: FakeElement, checkbox: FakeElement) => labelPress(plugin, label, checkbox),
+    keyboardClick: (checkbox: FakeElement) => keyboardClick(plugin, checkbox),
     rightClick: (checkbox: FakeElement) => rightClick(plugin, checkbox),
   };
 }
