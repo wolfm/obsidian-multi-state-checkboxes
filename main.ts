@@ -57,7 +57,10 @@ const NEW_STATUS_SUGGESTIONS: Status[] = [
 // A list item can start with another one ("- - [ ] a"), so the marker repeats.
 // Each repeat starts with the marker itself, never with a space, so a long line
 // cannot be split in many ways and the regex stays fast.
-export const CHECKBOX_LINE_REGEX = /^((?:\s*>)*\s*(?:(?:[-*+]|\d{1,9}[.)])\s+)+\[)(.)(\].*)$/;
+// After "]" comes whitespace or the end of the line, as in GFM, so link text
+// like "- [a](url)" is not a task. The rest is [\s\S]* and not .* because "."
+// skips U+2028 and U+2029, which are plain text in a Markdown line.
+export const CHECKBOX_LINE_REGEX = /^((?:\s*>)*\s*(?:(?:[-*+]|\d{1,9}[.)])\s+)+\[)(.)(\](?=\s|$)[\s\S]*)$/;
 
 /**
  * Gets the checkbox status character if the line contains a checkbox.
