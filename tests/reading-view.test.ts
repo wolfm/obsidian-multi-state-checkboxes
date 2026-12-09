@@ -250,6 +250,10 @@ describe("reading view click on a task", () => {
     expect(clickTask("1) [ ] task\n2) [ ] next", 1)).toBe("1) [ ] task\n2) [/] next");
   });
 
+  it("cycles an ordered task whose marker has 10 digits", () => {
+    expect(clickTask("1234567890. [ ] task", 0)).toBe("1234567890. [/] task");
+  });
+
   it("cycles a task in a list nested on the same line", () => {
     expect(clickTask("- - [ ] task", 0)).toBe("- - [/] task");
   });

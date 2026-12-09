@@ -21,6 +21,10 @@ describe("Live Preview click on a task line", () => {
     expect(clickFirstLine("1) [ ] task")).toBe("1) [/] task");
   });
 
+  it("cycles an ordered task whose marker has 10 digits", () => {
+    expect(clickFirstLine("1234567890. [ ] task")).toBe("1234567890. [/] task");
+  });
+
   it("cycles a task in a list nested on the same line", () => {
     expect(clickFirstLine("1. - [ ] task")).toBe("1. - [/] task");
   });

@@ -61,12 +61,15 @@ describe("lineStatusChar", () => {
     ["indented blockquote task", "  > 1. [x] task", "x"],
     ["callout header returns null", "> [!note] title", null],
     ["blockquote text returns null", "> just a quote", null],
-    // CommonMark: an ordered list marker is 1 to 9 digits, then "." or ")".
+    // An ordered list marker is digits, then "." or ")". CommonMark stops at 9
+    // digits, but Obsidian draws the checkbox for any number of them, in reading
+    // view and in Live Preview.
     ["ordered list with )", "1) [ ] task", " "],
     ["ordered list with ), two digits", "10) [x] done", "x"],
     ["callout ordered list with )", "> 1) [/] task", "/"],
     ["ordered marker of 9 digits", "123456789. [x] task", "x"],
-    ["ordered marker of 10 digits returns null", "1234567890. [ ] not a list", null],
+    ["ordered marker of 10 digits", "1234567890. [ ] task", " "],
+    ["ordered marker of 20 digits", "12345678901234567890) [/] task", "/"],
     // A list item can start with another list item, and that one is the task.
     ["task in a list nested on the same line", "- - [ ] task", " "],
     ["ordered item holding a bullet task", "1. - [x] task", "x"],
@@ -92,6 +95,8 @@ describe("lineStatusChar on long lines that are not tasks", () => {
     ["many list markers", "- ".repeat(20000) + "x"],
     ["list markers with wide gaps", "-    ".repeat(10000) + "x"],
     ["many ordered markers", "12. ".repeat(10000) + "x"],
+    ["long ordered markers", "123456789012. ".repeat(5000) + "x"],
+    ["a long number", "1".repeat(50000) + "x"],
     ["only spaces", " ".repeat(50000) + "x"],
   ])("%s", (_name, line) => {
     const start = performance.now();
@@ -200,11 +205,11 @@ describe("commands on the selected lines", () => {
     return lines;
   }
 
-  it("changes the tasks and leaves link text and long numbers alone", () => {
+  it("changes the tasks, long ordered markers too, and leaves link text alone", () => {
     expect(setStatusOnAll(["- [ ] task", "- [a](https://x.com)", "1234567890. [ ] x"], "x")).toEqual([
       "- [x] task",
       "- [a](https://x.com)",
-      "1234567890. [ ] x",
+      "1234567890. [x] x",
     ]);
   });
 });
