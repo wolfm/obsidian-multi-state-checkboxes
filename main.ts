@@ -555,7 +555,10 @@ export default class CheckboxStatesPlugin extends Plugin {
    */
   onCheckboxMousedown(event: MouseEvent) {
     this.mousedownHandled = false;
-    if (event.button !== 0) return;
+    // On a Mac, Ctrl+click is a right-click: the contextmenu that follows opens
+    // our menu, and no click comes. Elsewhere a click does come, and we cycle
+    // the task there (see onCheckboxClickSuppress).
+    if (event.button !== 0 || event.ctrlKey) return;
     this.mousedownHandled = this.cycleCheckbox(event);
   }
 
