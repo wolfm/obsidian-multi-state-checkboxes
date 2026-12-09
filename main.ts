@@ -409,16 +409,13 @@ export default class CheckboxStatesPlugin extends Plugin {
       }),
     );
 
-    // Add a context menu with state-switch options when user right-clicks directly on a checkbox widget.
-    // Necessary because right-click on a checkbox widget doesn't trigger `editor-menu`.
-    this.registerDomEvent(document, "contextmenu", this.onCheckboxContextmenu.bind(this), { capture: true });
-
-    // Intercept native checkbox toggle. Obsidian wires its handler on
-    // `mousedown` for live-preview widgets, so `click` is too late for the
-    // source change — but we still need to suppress `click` to avoid the
-    // browser briefly flipping the checkbox visual before CodeMirror redraws.
-    this.registerDomEvent(document, "mousedown", this.onCheckboxMousedown.bind(this), { capture: true });
-    this.registerDomEvent(document, "click", this.onCheckboxClickSuppress.bind(this), { capture: true });
+    // A note opened in a new window lives in that window's own document, and a
+    // click there never reaches the main one. So we listen in every window that
+    // holds a note now, and in each one opened later.
+    const documents = new Set<Document>([document]);
+    this.app.workspace.iterateAllLeaves((leaf) => documents.add(leaf.view.containerEl.ownerDocument));
+    documents.forEach((doc) => this.listenForCheckboxClicks(doc));
+    this.registerEvent(this.app.workspace.on("window-open", (win) => this.listenForCheckboxClicks(win.doc)));
 
     // Reading view only tells a post processor which file a section comes from
     // and where it starts. We record that so a click maps to the exact line.
@@ -427,6 +424,19 @@ export default class CheckboxStatesPlugin extends Plugin {
     });
 
     this.addSettingTab(new CheckboxStatesSettingTab(this.app, this));
+  }
+
+  private listenForCheckboxClicks(doc: Document) {
+    // Add a context menu with state-switch options when user right-clicks directly on a checkbox widget.
+    // Necessary because right-click on a checkbox widget doesn't trigger `editor-menu`.
+    this.registerDomEvent(doc, "contextmenu", this.onCheckboxContextmenu.bind(this), { capture: true });
+
+    // Intercept native checkbox toggle. Obsidian wires its handler on
+    // `mousedown` for live-preview widgets, so `click` is too late for the
+    // source change — but we still need to suppress `click` to avoid the
+    // browser briefly flipping the checkbox visual before CodeMirror redraws.
+    this.registerDomEvent(doc, "mousedown", this.onCheckboxMousedown.bind(this), { capture: true });
+    this.registerDomEvent(doc, "click", this.onCheckboxClickSuppress.bind(this), { capture: true });
   }
 
   async loadSettings() {
@@ -525,8 +535,10 @@ export default class CheckboxStatesPlugin extends Plugin {
    * event didn't land on a task-list checkbox.
    */
   private checkboxFromEvent(event: MouseEvent): HTMLInputElement | null {
-    const target = event.target;
-    if (!(target instanceof HTMLInputElement)) return null;
+    // Obsidian's instanceOf, unlike instanceof, also knows the checkboxes of a
+    // popout window, which are made from that window's classes.
+    const target = event.target as Node | null;
+    if (!target?.instanceOf(HTMLInputElement)) return null;
     if (!target.classList.contains("task-list-item-checkbox")) return null;
     // We leave other plugins' checkboxes alone, so their own click handler runs
     // and toggles the task in the right file.
