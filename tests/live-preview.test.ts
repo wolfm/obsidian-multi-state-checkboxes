@@ -110,6 +110,15 @@ describe("Live Preview click on a task in a rendered block, like a callout", () 
     expect(lp.text()).toBe("intro\n\n> [!todo]\n> - [/] a\n> - [ ] b");
   });
 
+  it("changes the inner task when its line holds two and the inner checkbox is clicked", () => {
+    // The callout draws "- [ ] - [ ] b" as a task whose item holds a list with
+    // a second task, and both checkboxes get the same data-line.
+    const { lp, checkbox: outer } = callout("> [!todo]\n> - [ ] - [ ] b", 0, "1", "");
+    const inner = task(el("ul", [], {}, outer.parentElement), "1", "");
+    expect(lp.press(inner)).toBe("handled");
+    expect(lp.text()).toBe("> [!todo]\n> - [ ] - [/] b");
+  });
+
   it("leaves it to Obsidian when the line holds a different status than the one shown", () => {
     const source = "> [!todo]\n> - [ ] a\n> - [ ] b";
     const { lp, checkbox } = callout(source, 0, "2", "x");

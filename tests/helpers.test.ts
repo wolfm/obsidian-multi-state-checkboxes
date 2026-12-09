@@ -124,6 +124,20 @@ describe("statusCharPos", () => {
     expect(getLineCheckboxStatusCharPos(line)).toBe(expected);
   });
 
+  // Reading view draws a checkbox for each task in "- [ ] - [ ] a": the second
+  // one is a list inside the first one's item. The second argument picks one.
+  it.each([
+    // [name, line, nth, expected]
+    ["first of two tasks on a line", "- [ ] - [ ] a", 0, 3],
+    ["second of two tasks on a line", "- [ ] - [ ] a", 1, 9],
+    ["second task, quoted and ordered", "> 1. [x] - [/] a", 1, 12],
+    ["third task on a line", "- [ ] * [ ] + [x] a", 2, 15],
+    ["no second task when text comes first", "- [ ] a - [ ] b", 1, null],
+    ["no second task on a line with one", "- [ ] a", 1, null],
+  ])("%s", (_name, line, nth, expected) => {
+    expect(getLineCheckboxStatusCharPos(line, nth)).toBe(expected);
+  });
+
   it("position is consistent with lineStatusChar", () => {
     const line = "    - [/] something";
     const pos = getLineCheckboxStatusCharPos(line);

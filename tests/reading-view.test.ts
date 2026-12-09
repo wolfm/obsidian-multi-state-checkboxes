@@ -258,6 +258,49 @@ describe("reading view click on a task", () => {
     expect(clickTask("- - [ ] task", 0)).toBe("- - [/] task");
   });
 
+  it("cycles a task in a list nested on the same line, drawn inside the outer item", () => {
+    // The outer item has no checkbox, so it is not a task-list-item.
+    const view = readingView("- - [ ] task");
+    const outer = el("li", [], { "data-line": "0" }, el("ul", [], {}, view.section(0, 0)));
+    view.press(task(el("ul", [], {}, outer), "0", ""));
+    expect(view.text()).toBe("- - [/] task");
+  });
+
+  // Reading view draws "- [ ] - [ ] b" as a task whose item holds a list with a
+  // second task. Both checkboxes get the same data-line.
+  describe("on a line that holds two tasks", () => {
+    function twoTasks(content: string, outerStatus: string, innerStatus: string) {
+      const view = readingView(content);
+      const outer = task(view.section(0, 0), "0", outerStatus);
+      const inner = task(el("ul", [], {}, outer.parentElement), "0", innerStatus);
+      return { view, outer, inner };
+    }
+
+    it("cycles the inner task when the inner checkbox is clicked", () => {
+      const { view, inner } = twoTasks("- [ ] - [ ] b", "", "");
+      expect(view.press(inner)).toBe("handled");
+      expect(view.text()).toBe("- [ ] - [/] b");
+    });
+
+    it("cycles the outer task when the outer checkbox is clicked", () => {
+      const { view, outer } = twoTasks("- [ ] - [ ] b", "", "");
+      expect(view.press(outer)).toBe("handled");
+      expect(view.text()).toBe("- [/] - [ ] b");
+    });
+
+    it("checks the inner task's own status", () => {
+      const { view, inner } = twoTasks("> 1. [x] - [ ] b", "x", "");
+      expect(view.press(inner)).toBe("handled");
+      expect(view.text()).toBe("> 1. [x] - [/] b");
+    });
+
+    it("sets the status picked in the menu on the inner task", () => {
+      const { view, inner } = twoTasks("- [ ] - [ ] b", "", "");
+      view.rightClick(inner).pick("[x]");
+      expect(view.text()).toBe("- [ ] - [x] b");
+    });
+  });
+
   it("cycles a task whose text holds a line separator (U+2028), which ends no line", () => {
     expect(clickTask("- [ ] a b\n- [ ] c", 0)).toBe("- [/] a b\n- [ ] c");
   });
