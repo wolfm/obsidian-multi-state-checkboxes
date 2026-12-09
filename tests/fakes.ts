@@ -6,17 +6,22 @@ import CheckboxStatesPlugin from "../main";
 import { MarkdownView, Menu, TFile } from "./stubs/obsidian";
 
 // The tests run without a browser, so we build tiny fake elements that only have
-// what the plugin reads: parentElement, closest(), getAttribute() and classList.
-// closest() understands the selectors main.ts uses: "tag", ".class", "tag.class"
-// and '[class*="part"]', several of them joined by commas.
+// what the plugin reads: parentElement, closest(), querySelector(),
+// getAttribute() and classList. closest() and querySelector() understand the
+// selectors main.ts uses: "tag", ".class", "tag.class" and '[class*="part"]',
+// several of them joined by commas.
 
 export class FakeElement {
+  readonly children: FakeElement[] = [];
+
   constructor(
     readonly tag: string,
     readonly classes: string[],
     readonly attrs: Record<string, string>,
     readonly parentElement: FakeElement | null,
-  ) {}
+  ) {
+    parentElement?.children.push(this);
+  }
 
   readonly classList = { contains: (c: string) => this.classes.includes(c) };
 
@@ -38,6 +43,15 @@ export class FakeElement {
     for (let el: FakeElement | null = this; el; el = el.parentElement) if (el.matches(selector)) return el;
     return null;
   }
+
+  /** The first element below this one that matches, in document order. */
+  querySelector(selector: string): FakeElement | null {
+    for (const child of this.children) {
+      const found = child.matches(selector) ? child : child.querySelector(selector);
+      if (found) return found;
+    }
+    return null;
+  }
 }
 
 export function el(
@@ -52,6 +66,15 @@ export function el(
 /** A task as Obsidian renders it: an li with data-line and data-task, and the checkbox in it. */
 export function task(parent: FakeElement, dataLine: string, dataTask: string, liClasses: string[] = []): FakeElement {
   const li = el("li", ["task-list-item", ...liClasses], { "data-line": dataLine, "data-task": dataTask }, parent);
+  return el("input", ["task-list-item-checkbox"], { "data-line": dataLine }, li);
+}
+
+/**
+ * A task as Obsidian renders it in a Live Preview callout: only the checkbox
+ * has data-line, its li has data-task and no data-line.
+ */
+export function calloutTask(parent: FakeElement, dataLine: string, dataTask: string): FakeElement {
+  const li = el("li", ["task-list-item"], { "data-task": dataTask }, parent);
   return el("input", ["task-list-item-checkbox"], { "data-line": dataLine }, li);
 }
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import CheckboxStatesPlugin from "../main";
-import { el, FakeElement, livePreview, task, useFakeInputElement } from "./fakes";
+import { calloutTask, el, FakeElement, livePreview, task, useFakeInputElement } from "./fakes";
 
 // Each click goes through the plugin's mousedown and click handlers, like a real
 // one, with the default cycle: " " -> "/" -> "x". When we cannot tell which line
@@ -126,17 +126,21 @@ describe("Live Preview click on a checkbox inside an embed", () => {
 describe("Live Preview click on a task in a rendered block, like a callout", () => {
   // A callout is one widget. posAtDOM only gives the widget's start, data-line
   // is the task's line relative to that start, and data-task its status.
+  // Obsidian puts data-line on the checkbox only, not on its li.
 
   /** Live Preview of `source` with a callout widget at `start` and a checkbox in it. */
   function callout(source: string, start: number, dataLine: string, dataTask: string) {
     let block: FakeElement | null = null;
     const lp = livePreview(source, (node) => (node === block ? start : -1));
     block = el("div", ["cm-embed-block", "cm-callout"], {}, lp.contentDOM);
-    const box = el("div", ["callout"], {}, block);
-    const li = el("li", ["task-list-item"], { "data-task": dataTask, "data-line": dataLine }, box);
-    const checkbox = el("input", ["task-list-item-checkbox"], { "data-line": dataLine }, li);
+    const list = el("ul", [], {}, el("div", ["callout-content"], {}, el("div", ["callout"], {}, block)));
+    const checkbox = calloutTask(list, dataLine, dataTask);
     return { lp, checkbox };
   }
+
+  /** Adds a task to the item of `checkbox`, in a list of its own, as Obsidian draws a subtask. */
+  const subtask = (checkbox: FakeElement, dataLine: string, dataTask: string) =>
+    calloutTask(el("ul", [], {}, checkbox.parentElement), dataLine, dataTask);
 
   it("changes the clicked task and no other, when the callout starts the note", () => {
     const { lp, checkbox } = callout("> [!todo]\n> - [ ] a\n> - [ ] b", 0, "2", "");
@@ -155,9 +159,26 @@ describe("Live Preview click on a task in a rendered block, like a callout", () 
     // The callout draws "- [ ] - [ ] b" as a task whose item holds a list with
     // a second task, and both checkboxes get the same data-line.
     const { lp, checkbox: outer } = callout("> [!todo]\n> - [ ] - [ ] b", 0, "1", "");
-    const inner = task(el("ul", [], {}, outer.parentElement), "1", "");
+    const inner = subtask(outer, "1", "");
     expect(lp.press(inner)).toBe("handled");
     expect(lp.text()).toBe("> [!todo]\n> - [ ] - [/] b");
+  });
+
+  it("cycles a subtask", () => {
+    const { lp, checkbox: parent } = callout("> [!todo]\n> - [/] a\n>   - [/] b", 0, "1", "/");
+    expect(lp.press(subtask(parent, "2", "/"))).toBe("handled");
+    expect(lp.text()).toBe("> [!todo]\n> - [/] a\n>   - [x] b");
+  });
+
+  it("changes the checkbox that was clicked on a subtask's line that holds two", () => {
+    const source = "> [!todo]\n> - [ ] a\n>   - [ ] - [ ] c";
+    const { lp, checkbox: parent } = callout(source, 0, "1", "");
+    const first = subtask(parent, "2", "");
+    const second = subtask(first, "2", "");
+    lp.press(first);
+    expect(lp.text()).toBe("> [!todo]\n> - [ ] a\n>   - [/] - [ ] c");
+    lp.press(second);
+    expect(lp.text()).toBe("> [!todo]\n> - [ ] a\n>   - [/] - [/] c");
   });
 
   it("leaves it to Obsidian when the line holds a different status than the one shown", () => {
