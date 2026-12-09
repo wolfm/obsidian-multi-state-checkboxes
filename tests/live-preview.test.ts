@@ -278,6 +278,14 @@ describe("which checkboxes the plugin handles", () => {
     }
   });
 
+  // In a loose list, where blank lines split the items, the checkbox sits in a
+  // paragraph inside its own item. That paragraph is not around the list.
+  it("handles a task of a loose list, whose checkbox sits in a paragraph", () => {
+    const li = el("li", ["task-list-item"], { "data-line": "0", "data-task": "" }, section());
+    const checkbox = el("input", ["task-list-item-checkbox"], { "data-line": "0" }, el("p", [], {}, li));
+    expect(checkboxFromEvent(checkbox)).toBe(checkbox);
+  });
+
   it("ignores inputs that are not task checkboxes", () => {
     expect(checkboxFromEvent(el("input", ["other"], { "data-line": "0" }, section()))).toBeNull();
   });

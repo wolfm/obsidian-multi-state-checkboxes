@@ -328,6 +328,16 @@ describe("reading view click on a task", () => {
     });
   });
 
+  it("cycles a subtask of a loose list, whose checkboxes sit in paragraphs", () => {
+    const view = readingView("- [ ] a\n\n  - [ ] b");
+    const parent = el("li", ["task-list-item"], { "data-line": "0", "data-task": "" }, view.section(0, 2));
+    el("input", ["task-list-item-checkbox"], { "data-line": "0" }, el("p", [], {}, parent));
+    const child = el("li", ["task-list-item"], { "data-line": "2", "data-task": "" }, el("ul", [], {}, parent));
+    const checkbox = el("input", ["task-list-item-checkbox"], { "data-line": "2" }, el("p", [], {}, child));
+    expect(view.press(checkbox)).toBe("handled");
+    expect(view.text()).toBe("- [ ] a\n\n  - [/] b");
+  });
+
   // With the Tasks plugin on, reading view shows each task of the note as Tasks
   // draws it: same data-line and data-task, plus the class of its query results.
   // Left to Tasks, a click only turns the task on and off.
