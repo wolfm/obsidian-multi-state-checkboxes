@@ -812,14 +812,24 @@ function isLivePreviewLineCheckbox(checkbox: HTMLElement): boolean {
  */
 function checkboxIndexOnLine(checkbox: HTMLElement): number {
   const item = checkbox.closest("li.task-list-item");
-  const line = item?.getAttribute("data-line");
+  if (!item) return 0;
+  const line = taskDataLine(item);
   let nth = 0;
-  let outer = item?.parentElement?.closest("li.task-list-item");
+  let outer = item.parentElement?.closest("li.task-list-item");
   while (outer) {
-    if (outer.getAttribute("data-line") === line) nth++;
+    if (taskDataLine(outer) === line) nth++;
     outer = outer.parentElement?.closest("li.task-list-item");
   }
   return nth;
+}
+
+/**
+ * The data-line of a task item. Reading view puts it on the li and on its
+ * checkbox, a Live Preview callout only on the checkbox. The item's own
+ * checkbox comes before any list nested in it, so it is the first one found.
+ */
+function taskDataLine(item: Element): string | null {
+  return item.querySelector(".task-list-item-checkbox")?.getAttribute("data-line") ?? item.getAttribute("data-line");
 }
 
 /**
